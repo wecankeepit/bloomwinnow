@@ -1,0 +1,68 @@
+rules_version = '2';
+// Artifacts (docs/run-contract.md §13.1): each object under artifacts/{uid}/… is readable only
+// by that signed-in uid. No client ever writes there: Functions store artifacts with the Admin
+// SDK, which these rules do not govern.
+// Uploads (§13.9): a signed-in, non-anonymous user may create (never overwrite or delete) a file
+// of at most 50 MB under uploads/{uid}/{uploadId}; the first leg of the turn takes it into
+// artifacts/ and deletes it, and a lifecycle rule deletes any left after one day.
+// Anonymous uploads (§13.9, §17; built dark, ANON_ATTACH and SITE_HARNESSES): an anonymous account may create (never overwrite, list or delete) a file of at
+// most 10 MB under uploads-anon/{uid}/{uploadId}, its own uid only; Functions take it into the turn's artifacts and delete it, and a lifecycle rule deletes any left
+// after one day. These rules only allow the upload: the switches in Functions decide whether a turn takes it, so deploy this file together with the switch.
+// Everything else is closed.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /artifacts/{uid}/{rest=**} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /artifacts-anon/{uid}/{rest=**} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /uploads/{uid}/{uploadId} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+        && resource == null
+        && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && uploadId.size() >= 20
+        && request.resource.size <= 50 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+    match /uploads-anon/{uid}/{uploadId} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+        && resource == null
+        && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && uploadId.size() >= 20
+        && request.resource.size <= 10 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+    // Bridge inbox (§14.7, §14.9a): the paired bridge account may create (never read, overwrite or
+    // delete) a file a site made, of any type, at most 50 MB (§13's limit), under its own owner's inbox. The claims
+    // bridge and bridgeOf are set by pairBridge. Functions take the file into artifacts/ when the
+    // request closes and delete it; a lifecycle rule deletes any left after one day.
+    match /bridge-inbox/{ownerUid}/{requestId}/{n} {
+      allow create: if request.auth != null
+        && resource == null
+        && request.auth.token.bridge == true
+        && request.auth.token.bridgeOf == ownerUid
+        && request.resource.size <= 50 * 1024 * 1024;
+      allow read, update, delete: if false;
+    }
+    // Bridge outbox (§14.9): the paired bridge account may get (never list, write or delete) a
+    // file a request names, under its own owner's outbox. Functions copy it there with the Admin
+    // SDK before the request opens and delete it when the request closes; a lifecycle rule
+    // deletes any left after one day.
+    match /bridge-outbox/{ownerUid}/{requestId}/{n} {
+      allow get: if request.auth != null
+        && request.auth.token.bridge == true
+        && request.auth.token.bridgeOf == ownerUid;
+      allow list, write: if false;
+    }
+    match /{all=**} {
+      allow read, write: if false;
+    }
+  }
+}

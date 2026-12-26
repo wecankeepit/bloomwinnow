@@ -1,0 +1,59 @@
+# Hermes Agent config for the bloomwinnow-run service (hermes\bloomwinnow.com@free).
+#
+# Injected at container start by hermes/deploy.sh as the HERMES_CONFIG_YAML env var and
+# written to /opt/data/config.yaml before `hermes gateway run`. One shared container
+# serves every bloomwinnow user, so anything that persists or crosses sessions is off.
+# Each pipeline call picks its own model: Functions send {provider: openrouter, model}.
+
+model:
+  default: "nvidia/nemotron-3.5-super-vl:free"
+  provider: openrouter
+
+agent:
+  # Tool-calling iterations per call; the run budget below ends a call before the
+  # pipeline's own deadline so the agent wraps up instead of being cut off.
+  max_turns: 40
+  run_budget_seconds: 230
+  reasoning_effort: medium
+  verify_on_stop: false
+
+web:
+  # Brave's free tier is search-only (no page extraction); the agent falls back to the
+  # browser or terminal tools to read a page. No paid search backend: BYOK philosophy.
+  search_backend: brave-free
+
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+
+terminal:
+  backend: local
+  timeout: 120
+
+tool_loop_guardrails:
+  warnings_enabled: true
+  hard_stop_enabled: true
+
+approvals:
+  mode: off
+  unattended_mode: approve
+
+delegation:
+  subagent_auto_approve: true
+
+# What the agent may use. Deliberately NOT the stock hermes-api-server set: no memory,
+# no session_search (other users' sessions), no cronjob, no skill editing, no clarify
+# (a question to the user would be premature for peer review).
+platform_toolsets:
+  api_server: [web, terminal, file, code_execution, browser, vision, delegation, todo]
+
+platforms:
+  api_server:
+    enabled: true
+    # Honor a bare `model` too, not only model+provider.
+    direct_model_requests: true
+
+gateway:
+  api_server:
+    # Up to 10 peers responding and grading at once, plus salvage retries.
+    max_concurrent_runs: 24

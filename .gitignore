@@ -1,0 +1,14 @@
+node_modules
+dist
+.firebase
+*.log
+.DS_Store
+functions/lib
+.env
+.env.*
+!.env.example
+.claude/launch.json
+# harnesses:merge side output: ids the last research run found, for verify --seen
+.harnesses-seen.json
+functions/.proof-lib
+.claude/worktrees/

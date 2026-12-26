@@ -1,0 +1,346 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /apiKeys/{id} {
+      allow read, write: if false;
+      // §15.19 a key's requestIds (24 h): Functions only.
+      match /asks/{hash} {
+        allow read, write: if false;
+      }
+    }
+    // §15.19 the front door's held batch asks and its interactive marker: Functions only (a caller
+    // reads a held ask at GET /v1/ask/held/{id}).
+    match /heldAsks/{id} {
+      allow read, write: if false;
+    }
+    match /frontDoor/{uid} {
+      allow read, write: if false;
+    }
+    // §15.24 the decision ask's counts, per key, model and UTC day (calls, tokens, listUsd, refusals by code): Functions only.
+    match /decideCounters/{id} {
+      allow read, write: if false;
+    }
+    // §15.25 a made video's job record (prompt, maker, cost, the file's path) and the month's figure for makes: Functions only.
+    match /makeJobs/{id} {
+      allow read, write: if false;
+    }
+    match /makeMonths/{id} {
+      allow read, write: if false;
+    }
+    // §15.23 the paid lane's counters, its open calls and the buckets its spend rows are rolled from: Functions only.
+    match /paidCounters/{id} {
+      allow read, write: if false;
+    }
+    match /paidPending/{id} {
+      allow read, write: if false;
+    }
+    match /paidOpen/{id} {
+      allow read, write: if false;
+    }
+    // The daily model catalog: public, Functions-written.
+    match /system/catalog {
+      allow read: if true;
+      allow write: if false;
+    }
+    // The harness registry (docs/harness-registry.md): public, written by
+    // `npm run harnesses:publish` with admin credentials.
+    match /system/harnesses {
+      allow read: if true;
+      allow write: if false;
+    }
+    // A user's own profile: which secrets they hold (never the values).
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+      // Secret values: Functions only.
+      match /private/{doc} {
+        allow read, write: if false;
+      }
+      match /bridge/v1 {
+        function pairedBridge() {
+          return request.auth != null
+            && exists(/databases/$(database)/documents/users/$(uid)/private/bridge)
+            && (get(/databases/$(database)/documents/users/$(uid)/private/bridge).data.get('bridgeUid', '') == request.auth.uid
+              || request.auth.uid in get(/databases/$(database)/documents/users/$(uid)/private/bridge).data.get('uids', {}));
+        }
+        function miniBridge() {
+          return request.auth != null
+            && exists(/databases/$(database)/documents/users/$(uid)/private/bridge)
+            && get(/databases/$(database)/documents/users/$(uid)/private/bridge).data.get('bridgeUid', '') == request.auth.uid;
+        }
+        function nodeBridge(node) {
+          return request.auth != null
+            && exists(/databases/$(database)/documents/users/$(uid)/private/bridge)
+            && ((node == 'mini' && get(/databases/$(database)/documents/users/$(uid)/private/bridge).data.get('bridgeUid', '') == request.auth.uid)
+              || get(/databases/$(database)/documents/users/$(uid)/private/bridge).data.get('uids', {}).get(request.auth.uid, '') == node);
+        }
+        function owner() {
+          return request.auth != null && request.auth.uid == uid;
+        }
+        match /status/{doc} {
+          allow read: if owner() || pairedBridge();
+          allow create, update: if miniBridge();
+          allow delete: if false;
+        }
+        match /catalog/{site} {
+          allow read: if owner() || pairedBridge();
+          allow create, update, delete: if miniBridge();
+        }
+        match /nodes/{node} {
+          match /status/{doc} {
+            allow read: if owner() || pairedBridge();
+            allow create, update: if nodeBridge(node) && node.matches('^[a-z0-9-]{1,24}$');
+            allow delete: if false;
+          }
+          match /catalog/{site} {
+            allow read: if owner() || pairedBridge();
+            allow create, update, delete: if nodeBridge(node) && node.matches('^[a-z0-9-]{1,24}$');
+          }
+        }
+        match /holds/{identity} {
+          function holdOk() {
+            let d = request.resource.data;
+            return identity.matches('^[a-z0-9-]{1,32}$')
+              && d.keys().hasOnly(['holder', 'holdUntil', 'counts', 'pauses', 'breaker', 'updatedAt'])
+              && d.keys().hasAll(['holder', 'holdUntil', 'updatedAt'])
+              && d.holder is string && d.holder.matches('^[a-z0-9-]{1,24}$')
+              && d.holdUntil is timestamp && d.holdUntil <= request.time + duration.value(120, 's')
+              && d.updatedAt == request.time
+              && (!('counts' in d) || d.counts is map)
+              && (!('pauses' in d) || d.pauses is map)
+              && (!('breaker' in d) || d.breaker is map)
+              && nodeBridge(d.holder);
+          }
+          allow read: if owner() || pairedBridge();
+          allow create: if holdOk();
+          allow update: if holdOk()
+            && (resource.data.holder == request.resource.data.holder || resource.data.holdUntil < request.time);
+          allow delete: if false;
+        }
+        match /groups/{turnId} {
+          function rowSame(old, row) {
+            return row.node == old.node && row.vendor == old.vendor && row.plan == old.plan && row.placedAt == old.placedAt
+              && (!('releasedAt' in old) || ('releasedAt' in row && row.releasedAt == old.releasedAt));
+          }
+          function groupOk(before) {
+            let d = request.resource.data;
+            let changed = d.rows.diff(before).affectedKeys();
+            return turnId.matches('^[A-Za-z0-9_-]{1,64}$')
+              && d.keys().hasOnly(['rows', 'last', 'expireAt', 'updatedAt'])
+              && d.keys().hasAll(['rows', 'last', 'expireAt', 'updatedAt'])
+              && d.rows is map && d.rows.size() <= 64
+              && d.last is string && d.last.size() >= 1 && d.last.size() <= 128
+              && changed.size() == 1 && changed.hasOnly([d.last])
+              && d.last in d.rows
+              && d.rows[d.last] is map
+              && d.rows[d.last].keys().hasOnly(['requestId', 'vendor', 'plan', 'node', 'placedAt', 'releasedAt'])
+              && d.rows[d.last].keys().hasAll(['requestId', 'vendor', 'plan', 'node', 'placedAt'])
+              && d.rows[d.last].requestId == d.last
+              && (d.rows[d.last].vendor == null || (d.rows[d.last].vendor is string && d.rows[d.last].vendor.size() >= 1 && d.rows[d.last].vendor.size() <= 40))
+              && d.rows[d.last].plan is string && d.rows[d.last].plan.size() >= 1 && d.rows[d.last].plan.size() <= 40
+              && d.rows[d.last].node is string && d.rows[d.last].node.matches('^[a-z0-9-]{1,24}$')
+              && d.rows[d.last].placedAt is timestamp && d.rows[d.last].placedAt <= request.time + duration.value(60, 's')
+              && (!('releasedAt' in d.rows[d.last]) || (d.rows[d.last].releasedAt is timestamp && d.rows[d.last].releasedAt <= request.time + duration.value(60, 's')))
+              && nodeBridge(d.rows[d.last].node)
+              && (!(d.last in before) || rowSame(before[d.last], d.rows[d.last]))
+              && d.expireAt is timestamp && d.expireAt <= request.time + duration.value(25, 'h')
+              && d.updatedAt == request.time;
+          }
+          allow read: if owner() || pairedBridge();
+          allow create: if groupOk({});
+          allow update: if groupOk(resource.data.rows) && request.resource.data.expireAt >= resource.data.expireAt;
+          allow delete: if false;
+        }
+        // §14.12 a job's control state (multi-node.md §12.6, J1d): `jobs/{name}`, a few KB the holder of the job
+        // keeps (day-run marks, hashes, next-run times): { node, state, updatedAt }. `name` is at most 28
+        // characters so the hold `holds/job-<name>` fits the holds rule's 32. Written only by the node that holds
+        // it: `node` is the writer AND `holds/job-<name>` exists with `holder == node` and a `holdUntil` still
+        // ahead (a get() on that path). `state` is capped by a count of top-level keys (100), NOT by bytes: rules
+        // cannot measure size, and the document's own 1 MiB limit stands. A top-level key named like a secret
+        // (the exact names below) is refused: a guard by name, one level deep, not a scanner. Never deleted.
+        match /jobs/{name} {
+          function jobOk() {
+            let d = request.resource.data;
+            let hold = /databases/$(database)/documents/users/$(uid)/bridge/v1/holds/$('job-' + name);
+            return name.matches('^[a-z0-9-]{1,28}$')
+              && d.keys().hasOnly(['node', 'state', 'updatedAt'])
+              && d.keys().hasAll(['node', 'state', 'updatedAt'])
+              && d.node is string && d.node.matches('^[a-z0-9-]{1,24}$')
+              && d.state is map && d.state.size() <= 100
+              && !d.state.keys().hasAny(['key', 'apiKey', 'api_key', 'token', 'accessToken', 'access_token', 'refreshToken', 'refresh_token', 'idToken', 'password', 'secret', 'cookie', 'cookies', 'credential', 'credentials', 'authorization', 'privateKey', 'private_key'])
+              && d.updatedAt == request.time
+              && nodeBridge(d.node)
+              && exists(hold)
+              && get(hold).data.holder == d.node
+              && get(hold).data.holdUntil > request.time;
+          }
+          allow read: if owner() || pairedBridge();
+          allow create, update: if jobOk();
+          allow delete: if false;
+        }
+        function holdsPayments() {
+          let hold = /databases/$(database)/documents/users/$(uid)/bridge/v1/holds/$('job-payments');
+          return request.auth != null
+            && exists(hold)
+            && get(hold).data.holdUntil > request.time
+            && nodeBridge(get(hold).data.holder);
+        }
+        match /profile/{doc} {
+          allow get: if owner() || holdsPayments();
+          allow list: if owner();
+          allow create, update: if holdsPayments();
+          allow delete: if false;
+        }
+        match /seal/{doc} {
+          allow read: if owner() || pairedBridge();
+          allow write: if false;
+        }
+        // Sealed keys: the holder of `job-payments` writes and deletes them and never reads them back (no get, no
+        // list); no other client touches them. Functions open them with the admin SDK.
+        match /sealed/{accountId} {
+          allow read: if false;
+          allow create, update, delete: if holdsPayments();
+        }
+        match /nodeKeys/{node}/boxes/{boxId} {
+          function boxOk() {
+            let d = request.resource.data;
+            return boxId.matches('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}~[A-Za-z0-9]{16,32}$')
+              && node.matches('^[a-z0-9-]{1,24}$')
+              && d.keys().hasOnly(['from', 'kid', 'nonce', 'box', 'sealedAt', 'expireAt'])
+              && d.keys().hasAll(['from', 'kid', 'nonce', 'box', 'sealedAt', 'expireAt'])
+              && d.from is string && d.from.matches('^[a-z0-9-]{1,24}$') && d.from != node
+              && nodeBridge(d.from)
+              && node in get(/databases/$(database)/documents/users/$(uid)/private/bridge).data.get('nodes', {})
+              && d.kid is string && d.kid.matches('^[A-Za-z0-9._-]{1,64}$')
+              && d.nonce is string && d.nonce.matches('^[A-Za-z0-9+/]{32}$')
+              && d.box is string && d.box.size() >= 24 && d.box.size() <= 32768 && d.box.matches('^[A-Za-z0-9+/]+={0,2}$')
+              && d.sealedAt == request.time
+              && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt <= request.time + duration.value(1, 'h');
+          }
+          allow read: if nodeBridge(node) && resource.data.expireAt > request.time;
+          allow create: if boxOk();
+          allow update: if nodeBridge(node)
+            && !('takenAt' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['box', 'takenAt'])
+            && request.resource.data.box == ''
+            && request.resource.data.takenAt == request.time;
+          allow delete: if false;
+        }
+        match /sourceAsks/{id} {
+          function askOk() {
+            let d = request.resource.data;
+            return d.keys().hasOnly(['page', 'day', 'source', 'profile', 'why', 'def', 'by', 'at', 'expireAt'])
+              && d.keys().hasAll(['page', 'day', 'source', 'profile', 'why', 'def', 'by', 'at', 'expireAt'])
+              && d.page is string && d.page.size() >= 1 && d.page.size() <= 64
+              && d.day is string && d.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+              && d.source is string && d.source.size() >= 1 && d.source.size() <= 64
+              && id == d.page + '.' + d.day + '.' + d.source
+              && d.profile is string && d.profile.size() >= 1 && d.profile.size() <= 64
+              && d.why == 'held_elsewhere'
+              && d.def is string && d.def.size() >= 1 && d.def.size() <= 64
+              && d.by is string && d.by.matches('^[a-z0-9-]{1,24}$') && nodeBridge(d.by)
+              && d.at == request.time
+              && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt <= request.time + duration.value(36, 'h');
+          }
+          allow read: if pairedBridge();
+          allow create: if askOk();
+          allow update, delete: if false;
+        }
+        // `sourceAnswers/{same id}`: the first create decides who reads. Created as `queued` (a claim, while the ask
+        // exists and is under two hours old), `withdrawn` (the asker takes the source back) or `refused`; only a
+        // claim is updated, once, by the node that made it, to its end: `done` with the source's output, or one
+        // fixed word. `node` is the writer (nodeBridge), as in the rules above. The rule counts characters;
+        // Firestore's own 1 MiB limit on a document counts bytes and stands.
+        match /sourceAnswers/{id} {
+          function ask() {
+            return /databases/$(database)/documents/users/$(uid)/bridge/v1/sourceAsks/$(id);
+          }
+          function createOk() {
+            let d = request.resource.data;
+            return id.size() <= 140
+              && d.keys().hasOnly(['node', 'status', 'why', 'at', 'expireAt'])
+              && d.keys().hasAll(['node', 'status', 'at', 'expireAt'])
+              && d.node is string && d.node.matches('^[a-z0-9-]{1,24}$') && nodeBridge(d.node)
+              && d.at == request.time
+              && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt <= request.time + duration.value(36, 'h')
+              && ((d.status == 'queued' && !('why' in d) && exists(ask()) && request.time < get(ask()).data.at + duration.value(2, 'h'))
+                || (d.status == 'withdrawn' && !('why' in d) && exists(ask()) && get(ask()).data.by == d.node)
+                || (d.status == 'refused' && d.get('why', '') in ['not_same_source', 'no_model']));
+          }
+          function endOk() {
+            let d = request.resource.data;
+            let ended = !('output' in d) && !('capturedAt' in d);
+            return resource.data.status == 'queued'
+              && nodeBridge(resource.data.node)
+              && d.diff(resource.data).affectedKeys().hasOnly(['status', 'why', 'output', 'capturedAt'])
+              && ((d.status == 'done' && !('why' in d)
+                  && 'output' in d && d.output is string && d.output.size() <= 900000
+                  && 'capturedAt' in d && d.capturedAt is string && d.capturedAt.size() >= 1 && d.capturedAt.size() <= 40)
+                || (d.status == 'walled' && d.get('why', '') == 'wall' && ended)
+                || (d.status == 'failed' && d.get('why', '') in ['failed', 'sign_in', 'too_large'] && ended)
+                || (d.status == 'refused' && d.get('why', '') in ['not_same_source', 'no_model'] && ended));
+          }
+          allow read: if pairedBridge();
+          allow create: if createOk();
+          allow update: if endOk();
+          allow delete: if false;
+        }
+        match /spend/{id} {
+          allow read: if owner() || pairedBridge();
+          allow write: if false;
+        }
+        match /usage/{day} {
+          allow read: if owner() || pairedBridge();
+          allow write: if false;
+        }
+        // Seat requests: Functions create and close them; the bridge reads them and answers
+        // an open one (open → working → done | error | running), touching only the answer's
+        // fields. `running` (§14.10): a long run was started or is still going; it carries the
+        // run's opaque id and when to check again, and closes the request as an answer does.
+        // §15.19 (§12.3) a placed request's answer also names `surface` and `passedOver`.
+        match /requests/{rid} {
+          allow read: if owner() || pairedBridge();
+          allow create, delete: if false;
+          allow update: if pairedBridge()
+            && resource.data.status in ['open', 'working']
+            && request.resource.data.status in ['working', 'done', 'error', 'running']
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['status', 'response', 'error', 'startedAt', 'finishedAt', 'updatedAt', 'run', 'retryAfter', 'surface', 'passedOver', 'worker', 'leaseUntil', 'node'])
+            // Multi-node phase 0 (multi-node.md §10.3, §10.5): the node that took the request says so
+            // (`worker`, its node name) and when its lease runs out (`leaseUntil`, a timestamp); it renews
+            // it while the turn runs (working → working, only `leaseUntil` and `updatedAt` changing).
+            // `node` is the node a request names (phase 0 sends none). The rules do not check that an
+            // answer is written under the writer's own `worker` (§10.4 is the node's own job).
+            && (!('worker' in request.resource.data) || (request.resource.data.worker is string && request.resource.data.worker.matches('^[a-z0-9-]{1,24}$')))
+            && (!('node' in request.resource.data) || (request.resource.data.node is string && request.resource.data.node.matches('^[a-z0-9-]{1,24}$')))
+            && (!('leaseUntil' in request.resource.data) || request.resource.data.leaseUntil is timestamp);
+          // Status items (the trace): the bridge appends while the request is its to answer.
+          match /items/{seq} {
+            allow read: if owner() || pairedBridge();
+            allow create: if pairedBridge()
+              && get(/databases/$(database)/documents/users/$(uid)/bridge/v1/requests/$(rid)).data.status in ['open', 'working'];
+            allow update, delete: if false;
+          }
+        }
+      }
+    }
+    // §14.1 a bridge reads its own pairing (Functions write it).
+    match /bridges/{bridgeUid} {
+      allow read: if request.auth != null && request.auth.uid == bridgeUid;
+      allow write: if false;
+    }
+    // One-time pairing codes: Functions only.
+    match /bridgeCodes/{code} {
+      allow read, write: if false;
+    }
+    match /conversations/{cid} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow write: if false;
+      match /{sub=**} {
+        allow read: if request.auth != null
+          && get(/databases/$(database)/documents/conversations/$(cid)).data.uid == request.auth.uid;
+        allow write: if false;
+      }
+    }
+  }
+}

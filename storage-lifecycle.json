@@ -1,0 +1,11 @@
+{
+  "rule": [
+    { "action": { "type": "Delete" }, "condition": { "age": 30, "matchesPrefix": ["artifacts/"] } },
+    { "action": { "type": "Delete" }, "condition": { "age": 1, "matchesPrefix": ["uploads/"] } },
+    { "action": { "type": "Delete" }, "condition": { "age": 1, "matchesPrefix": ["uploads-anon/", "artifacts-anon/"] } },
+    { "action": { "type": "Delete" }, "condition": { "age": 1, "matchesPrefix": ["bridge-inbox/"] } },
+    { "action": { "type": "Delete" }, "condition": { "age": 1, "matchesPrefix": ["bridge-outbox/"] } },
+    { "action": { "type": "Delete" }, "condition": { "age": 1, "matchesPrefix": ["video-in/"] } },
+    { "action": { "type": "Delete" }, "condition": { "age": 1, "matchesPrefix": ["video-frames/"] } }
+  ]
+}

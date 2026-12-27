@@ -10,8 +10,8 @@ export const PPLX_OAUTH = {
   scope: 'asi:query',
   resource: PPLX_MCP,
 }
-/** Where the connect may return to: production, the Firebase default domain, local dev. */
-export const REDIRECT_ORIGINS = ['https://your-project-id.web.app', 'https://your-project-id.firebaseapp.com', 'http://localhost:5173', 'http://localhost:5174']
+/** Where the connect may return to: production's two addresses, the Firebase default domain, local dev. */
+export const REDIRECT_ORIGINS = ['https://your-project-id.web.app', 'https://your-domain.example', 'https://your-project-id.firebaseapp.com', 'http://localhost:5173', 'http://localhost:5174']
 
 export const allowedRedirect = (uri: unknown): uri is string => {
   if (typeof uri !== 'string') return false

@@ -2,7 +2,7 @@
 
 Ask several AIs at once, let them grade each other blind, and get one answer written by the winner.
 
-Try it: [bloomwinnow.web.app](https://bloomwinnow.web.app). It answers with free models, without an account.
+Try it: [bloomwinnow.com](https://bloomwinnow.com). It answers with free models, without an account.
 
 1. **Bloom.** Your prompt goes to every seat of a council you pick: free models, models on your own OpenRouter or provider key, or
    whole agents (Hermes, Codex, OpenCode, Goose and others) running on free models.
@@ -64,7 +64,8 @@ You need Node.js 22, the [Firebase CLI](https://firebase.google.com/docs/cli) an
 Storage, Functions, Hosting, and sign-in with Google and Anonymous turned on.
 
 1. Put your project's web settings in `src/firebase.ts`, and replace `your-project-id` and `YOUR_PROJECT_NUMBER` everywhere else
-   (`grep -rn "your-project-id\|YOUR_PROJECT_NUMBER" .` finds them).
+   (`grep -rn "your-project-id\|YOUR_PROJECT_NUMBER" .` finds them). If you have a domain of your own, put it in place of
+   `your-domain.example` too.
 2. `cp .env.example .env` and fill it in. Free models need only the two keys at its top.
 3. Install, send the secrets and deploy:
 

@@ -1,11 +1,12 @@
 /** What the shared wikiware files (box/wikiware/, src/wikiware/) need to know about this site. Every key is explained in wikiware/settings.js and site.js. */
+// Stays this one: the key the box shows the council is made from it (wikiware/free.js), and another address would make another key.
 const ADDRESS = 'https://your-project-id.web.app'
 
 module.exports = {
   site: {
     address: ADDRESS,
     label: 'bloomwinnow', // as OpenRouter shows it to a visitor who signs in there
-    origins: [ADDRESS, 'https://your-project-id.firebaseapp.com'],
+    origins: [ADDRESS, 'https://your-domain.example', 'https://your-project-id.firebaseapp.com'],
     back: '/',
   },
 

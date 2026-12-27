@@ -29,7 +29,7 @@ export const forceSiteOwnTools = (on: boolean | undefined): void => {
 export const siteOwnToolsOn = (): boolean => forcedOwnTools ?? SITE_OWN_TOOLS
 
 export const siteNamed = (address: unknown, sites: Record<string, ClientSite> = SITES): string | undefined =>
-  address === HOME_ORIGINS[0] ? (sites.box ? 'box' : undefined) : typeof address === 'string' ? Object.entries(sites).find(([, s]) => s.origins.includes(address))?.[0] : undefined
+  BOX_PAGES.includes(address) ? (sites.box ? 'box' : undefined) : typeof address === 'string' ? Object.entries(sites).find(([, s]) => s.origins.includes(address))?.[0] : undefined
 
 export interface ClientSite {
   /** Exact `Origin` header values (scheme and host, no path, no trailing slash). */
@@ -115,8 +115,13 @@ export { SITES }
 export const SITE_KEPT_DAYS = 90
 export const siteExpiry = (now: number): Timestamp => Timestamp.fromMillis(now + SITE_KEPT_DAYS * 86_400_000)
 
-/** bloomwinnow's own pages: uncapped, as today. */
-export const HOME_ORIGINS = ['https://your-project-id.web.app', 'https://your-project-id.firebaseapp.com']
+/**
+ * bloomwinnow's own pages: uncapped, as today. your-domain.example and your-project-id.web.app serve the same page, and neither leads to the other: approved sites open
+ * /ask-for.html at the second.
+ */
+export const HOME_ORIGINS = ['https://your-project-id.web.app', 'https://your-domain.example', 'https://your-project-id.firebaseapp.com']
+/** The two of them whose prompt box (§18) may open the window for a site. */
+const BOX_PAGES: readonly unknown[] = HOME_ORIGINS.slice(0, 2)
 /** The dev server, any port. */
 const LOCALHOST = /^http:\/\/localhost(:\d+)?$/
 

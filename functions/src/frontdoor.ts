@@ -15,7 +15,6 @@ export const ASK_AUDIO = true
 
 export const GENERAL_ASK = true
 
-export const MAKE = true
 
 /** The fields the front door adds, in the order they are named in refusals. */
 export const FRONT_FIELDS = ['first', 'requestId', 'kind', 'outputSchema', 'urgency', 'privacy', 'spend'] as const

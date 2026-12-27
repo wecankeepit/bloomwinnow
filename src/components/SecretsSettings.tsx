@@ -7,6 +7,8 @@ import type { ConnectStatus } from '../hooks/useOpenRouterConnect'
 import type { Held, PasteLine, SubscriptionKind, Subscriptions } from '../hooks/useSecrets'
 import type { BridgeControl } from '../hooks/useBridge'
 import { BridgeSettings } from './BridgeSettings'
+import { ApiKeysSettings } from './ApiKeysSettings'
+import type { ApiKeysControl } from '../hooks/useApiKeys'
 import type { Profile } from '../../functions/src/payg'
 import { ONEBROWSER_LINE, paygRows } from '../council/payments-view'
 
@@ -26,6 +28,7 @@ export interface SecretsSettingsProps {
   connects?: Connects
   bridge?: BridgeControl
   /** bloomwinnow API keys (api/slice1): absent for anonymous users. */
+  apiKeys?: ApiKeysControl
   /** §16 B2: the onebrowser payments profile, present only while PAYMENTS_PROFILE is on and one is read. */
   profile?: Profile
 }
@@ -76,6 +79,7 @@ export function SecretsSettings(props: SecretsSettingsProps) {
       ))}
       {!props.isAnonymous && props.setSubscriptions && <SubscriptionFlags value={props.subscriptions ?? {}} set={props.setSubscriptions} />}
       <BridgeSettings bridge={props.bridge} signIn={props.signIn} />
+      <ApiKeysSettings {...(props.apiKeys ? { apiKeys: props.apiKeys } : {})} signIn={props.signIn} />
     </div>
   )
 }

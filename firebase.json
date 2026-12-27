@@ -8,6 +8,20 @@
     ],
     "rewrites": [
       {
+        "source": "/v1/**",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/mcp",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/or/**",
         "function": {
           "functionId": "wikiware",

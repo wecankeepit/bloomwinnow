@@ -9,6 +9,7 @@
  * The pipeline runs in a Firestore trigger, not in the callable, so a run outlives the
  * browser tab and keeps its CPU (Cloud Run throttles a callable once it has responded).
  */
+import { ZEBRA } from './apiview.js'
 import { randomUUID } from 'node:crypto'
 import { FieldPath, FieldValue, Timestamp, getFirestore, type DocumentReference } from 'firebase-admin/firestore'
 import { defaultValue, keyForTurn, withDefaultValue } from './keyring.js'
@@ -39,6 +40,7 @@ import { storeMedia } from './media-store.js'
 import { gradeChat, OWN_ANSWER_LINE, bridgeAttachments, bridgePerceive, clearOutbox, fillOutbox, seenWhole, ingestBridgeFiles, notCarried } from './bridgefiles.js'
 import { checkUploads, ingestOne, promptRefOf, sightAfterRespond, sightedWriters, sightFiles, unseenOf, UPLOAD_ID, withSole } from './uploads.js'
 import { AUTO_MIN_LEFT_MS, AUTO_ROOT, AUTO_START_MS, AUTO_WAKE_MS, CUT_OFF_ERROR, cutOffWhileWorking, autoOrder, autoOutcome, pairSeat, StartWatch, type AutoPair, type AutoRecord } from './autoseat.js'
+import { attachedFacts } from './askimages.js'
 import { anonAttachOn, placedFilesOf, placedLine, ReadGrants, reserveAttach, SITE_ATTACH_DAY_BYTES, type PlacedFile } from './anonattach.js'
 import { callNamed, runNodeOf, API_LINKS, LINKS, asksLinks, seatTurnsNeeded, CHECK, LONG, LONG_ENDED_LINE, RUNNING as RUNNING_STATUS, askedLine, askedOf, longBusyLine, longToolOf, ACTING, ACTING_LATER_TURNS, actingStepsOf, actingToolsOn, laterTurnProblem, apiActingProblem, DRIVER, DRIVER_KIND, driverErrorLine, retryWaitMs, GOOGLE_SKIP_WHY, REQUEST_FILES, actingFor, actingLine, ownerAnswersFor, ownerAnswersKept, ownerAnswerLines, bridgeTakes, onceOnly, sentAgain, JUDGE_NOT_USED_LINE, gradeProblem, stepRefusal, stepsOf, takesStep, bridgeProblem, geminiPictureTurn, googleServed, withoutGoogle, cancelTurnRequests, chatFor, effortFor, emptyAnswerLine, endAwaitingBridgeEvents, closeRequest, enqueue, inputTooLong, itemsOf, modeOf, outcomeOf, requestIdOf, requestsOf, resolveSeat, seatInput, seatToolsProblem, siteOfRoot, toolsFor, watchRequest, TERMINAL, PROGRAM_SEATS, LANE, laneOf, type RequestBody as RequestBodyOf, type SiteCatalog } from './bridgeseats.js'
 import { dbReader, readCatalog, readHeartbeat } from './bridgemerge.js'
@@ -66,11 +68,12 @@ import { RUNNER_KEY_ONLY } from './runner-wires.js'
 import { findSecret } from './secrets.js'
 import { getAuth } from 'firebase-admin/auth'
 import { refuseBridge } from './bridge.js'
-import { corsFor, CLIENT_SITES, SITES, addSiteUse, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUseOf, withSiteRun } from './clientsites.js'
+import { corsFor, CLIENT_SITES, SITES, addSiteUse, ownBesideKeyAt, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUseOf, withSiteRun } from './clientsites.js'
 import { NONE_TOOL, asCatalog, isProgram, laneOfSeat, programBody, programSeatProblem } from './programseats.js'
 import { API_FALLBACK } from './subseats.js'
 import { PLACEMENT, allowanceOf, fallsBack, movedLine, nextCandidate, elsewhereOf, lostAttempt, nodeLostOf, noteAttempt, notServedOf, placementCandidates, sitOn } from './subfallback.js'
 import { passedOverOf } from './frontdoor.js'
+import { recordUsage } from './frontstore.js'
 import { defaultRequest, isHarnessDefault, ranModel } from './harnessdefault.js'
 import type {
   Artifact,
@@ -353,7 +356,6 @@ const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) 
  * with the cut one gets it back). Anything else is no colour (''), as a missing one always
  * was, so a stored council never carries arbitrary CSS.
  */
-const ZEBRA = 'repeating-linear-gradient(135deg, #ffe119 0 10px, #3cb44b 10px 20px, #fabed4 20px 30px)'
 export function chipColor(v: unknown): string {
   if (typeof v !== 'string') return ''
   if (v === ZEBRA || /^#[0-9a-fA-F]{3,8}$/.test(v)) return v
@@ -579,6 +581,15 @@ export async function resolveAutoSeats(raw: unknown, o: { site: boolean; harness
 }
 
 export async function startForOrigin(who: { uid: string; anonymous: boolean }, data: Partial<RunTurnRequest>, origin: unknown, { siteKey, ...o }: StartTurnOptions & { siteKey?: unknown } = {}): Promise<RunTurnResult> {
+  // §17 SITE_OWN_BESIDE_KEY: a signed-in person's browser on a site whose server holds the key: their own subscriptions, and nothing else.
+  const beside = !who.anonymous && siteKey === undefined ? ownBesideKeyAt(origin) : undefined
+  if (beside) {
+    const own = await ownAccountOf(who.uid, data, o)
+    if (!own || cleanCouncil(own.council, own.picked).peers.some((p) => !own.picked.has(p.id))) {
+      throw new HttpsError('failed-precondition', `${beside}: from this site's page you can ask only over your own subscriptions (one seat with \`subs: "default"\`). Nothing was counted.`)
+    }
+    return startOwn(beside, who, { ...data, council: own.council as RunTurnRequest['council'] }, { ...o, picked: own.picked })
+  }
   const site = siteOfOrigin(origin, { uid: who.uid, key: siteKey })
   if (!site) return startTurn(who, data, o)
   // Refused before anything is counted: a council the site may not run (a malformed one gets cleanCouncil's own words).
@@ -606,6 +617,15 @@ export async function startForOrigin(who: { uid: string; anonymous: boolean }, d
   return withSiteRun(getFirestore(), site, start, Date.now(), { harnessSeats: harnesses && council.peers.some((p) => isAgent(p)) })
 }
 
+/** §17 SITE_OWN_BESIDE_KEY: the turn itself, checked as any site's council and tagged with the site; it spends none of the site's free allowance. */
+async function startOwn(site: string, who: { uid: string; anonymous: boolean }, data: Partial<RunTurnRequest>, o: StartTurnOptions): Promise<RunTurnResult> {
+  const attached = Array.isArray(data.attachments) ? data.attachments.length : 0
+  if (attached && !siteOwnToolsOn()) throw new HttpsError('failed-precondition', `${site}: a seat over your subscriptions takes no attachments on this site. Nothing was counted.`)
+  const why = siteCouncilProblem(site, cleanCouncil(data.council, o.picked), attached, viaOf, { harnesses: siteHarnessesOn(), harnessOk: siteHarnessOk, ownSubs: new Set(o.picked?.keys()) })
+  if (why) throw new HttpsError('failed-precondition', why)
+  return startTurn(who, data, { ...o, site })
+}
+
 /**
  * §17 SITE_OWN_ACCOUNT: what a signed-in person of an approved site brings: when the council carries a
  * seat with `subs`, that seat resolved over their own bridge (§15.16, api.ts resolveOwnSubs: only `subs: 'default'`, at most one such seat). The council as it
@@ -618,8 +638,8 @@ async function ownAccountOf(uid: string, data: Partial<RunTurnRequest>, o: Start
   if (subs.length > 1) throw new HttpsError('invalid-argument', 'a council takes at most one seat over your subscriptions (subs). Nothing was counted.')
   if ((subs[0] as { subs?: unknown }).subs !== 'default') throw new HttpsError('invalid-argument', `a seat over your subscriptions on a site is \`subs: "default"\`, your saved order. Nothing was counted.`)
   if (!API_FALLBACK) throw new HttpsError('failed-precondition', 'seats over your subscriptions are not switched on. Nothing was counted.')
-  // The part that resolves such a seat belongs to the programmatic API, which this copy leaves out.
-  throw new HttpsError('unimplemented', 'a seat over your own subscriptions is not offered on this site. Nothing was counted.')
+  const { resolveOwnSubs } = await import('./api.js')
+  return resolveOwnSubs(getFirestore(), uid, data.council, { later: typeof data.cid === 'string' && data.cid !== '', programsOn: o.programSeats, promptChars: typeof data.prompt === 'string' ? data.prompt.length : 0, ...(siteOwnToolsOn() && Array.isArray(data.attachments) && data.attachments.length ? { attached: attachedFacts(data.attachments) } : {}) })
 }
 
 /**
@@ -1013,6 +1033,7 @@ async function runLeg(cid: string, tid: string, tref: DocumentReference, leg: nu
       })
       .catch(() => {})
     // §15.19 (§9.3) a finished API run counted into its owner's usage summary, last: after the run is written, caught, never failing it.
+    await recordUsage(getFirestore(), cid, tid).catch((e) => logger.warn('usage summary not written', { cid, tid, error: (e as Error).message }))
   }
 }
 

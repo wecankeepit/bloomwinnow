@@ -32,7 +32,7 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
   /** The keys settings: held secrets and how to remove or connect them. */
   /** Why a provider's model list could not load, by provider id. */
   providerErrors?: Record<string, string>
-  keys: Pick<SecretsSettingsProps, 'held' | 'removeSecret' | 'connects' | 'setDefaultSecret' | 'pasteSecrets' | 'subscriptions' | 'setSubscriptions' | 'bridge' | 'profile'>
+  keys: Pick<SecretsSettingsProps, 'held' | 'removeSecret' | 'connects' | 'setDefaultSecret' | 'pasteSecrets' | 'subscriptions' | 'setSubscriptions' | 'bridge' | 'apiKeys' | 'profile'>
   /** Expanded chip mode: shared with the transcript's answer chips. */
   verbose: boolean
   onToggleVerbose: () => void

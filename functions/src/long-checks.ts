@@ -4,7 +4,9 @@ import { onSchedule } from 'firebase-functions/v2/scheduler'
 import { CHECK, NODE_LOST, enqueue, requestIdOf } from './bridgeseats.js'
 import { NODE_NAME } from './bridgenodes.js'
 import { publishSeals } from './sealed.js'
+import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR } from './frontdoor.js'
 import { sealSecretOpt } from './paidkey.js'
+import { startHeldAsks } from './frontstore.js'
 import type { Event, ParkedWait } from './run-types.js'
 
 /** The request id of a run's n-th check: stable, so a check written twice is the same request. */
@@ -120,4 +122,29 @@ export const checkLongRuns = onSchedule({ schedule: 'every 5 minutes', timeZone:
   // rotation reaches it within five minutes of its deploy), without a schedule of its own.
   const seals = await publishSeals(db).catch((e) => (logger.warn('seal/current sweep failed', { error: (e as Error).message }), undefined))
   if (seals?.published) logger.info('seal/current published', seals)
+  // §15.19 the same pass starts the front door's held batch asks that are due (only while FRONT_DOOR is on).
+  if (FRONT_DOOR) {
+    const held = await heldPass(db).catch((e) => (logger.warn('held asks pass failed', { error: (e as Error).message }), undefined))
+    if (held && (held.started || held.failed)) logger.info('held asks', held)
+  }
+  // §15.20 the same pass polls video asks a trigger could not finish in its time (only while ASK_VIDEO is on).
+  // §15.21 audio asks are the same documents and the same pass.
+  if (FRONT_DOOR && (ASK_VIDEO || ASK_AUDIO)) {
+    const video = await videoPass(db).catch((e) => (logger.warn('video asks pass failed', { error: (e as Error).message }), undefined))
+    if (video?.stepped) logger.info('video asks', video)
+  }
 })
+
+/** §15.20 the open video asks' pass (videojob.ts is loaded only here, when the pass runs). */
+export async function videoPass(db: Firestore) {
+  const { pollDue, videoDeps } = await import('./videojob.js')
+  return pollDue(videoDeps(db))
+}
+
+/** §15.19 the held asks' pass, with POST /v1/ask's own start (api.ts is loaded only here, when the pass runs). */
+export async function heldPass(db: Firestore, now = Date.now()) {
+  const { startAsk } = await import('./api.js')
+  const { startTurn } = await import('./run.js')
+  const { withKeyActing, withKeyRun } = await import('./apikeys.js')
+  return startHeldAsks(db, (db2, who, ask) => startAsk(db2, who, ask, { startTurn, keyRun: withKeyRun, acting: false, keyActing: withKeyActing }, () => {}, { front: true }), now)
+}

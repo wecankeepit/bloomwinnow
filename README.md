@@ -17,11 +17,24 @@ Nothing is hidden: turn off the clean view and the page shows every message that
 
 ## What is in this copy
 
-This is a copy of the working code without its keys, accounts and project names. It leaves out the programmatic API and the paid jobs built
-on it, and the tests. Comments that say § point to a design document that isn't here either.
+This is a copy of the working code without its keys, accounts and project names. It leaves out a few paid extras its
+maker uses for other projects, and the tests. Comments that say § point to a design document that isn't here either.
 
-The code can also ask the AI programs and websites you are signed in to on a computer of your own, through a separate program that you pair
-in the settings. That program isn't public yet. Until a machine is paired, that part does nothing.
+The code can also ask the AI programs and websites you are signed in to on a computer of your own, through a separate program, onebrowser,
+that you pair in the settings. onebrowser isn't public yet. Until a machine is paired, that part does nothing.
+
+## Ask it from your own programs
+
+Sign in, open the settings and make a bloomwinnow API key. It is shown once, and it starts at most 40 runs a day unless you change that.
+
+- `POST /v1/runs` starts a council with the seats you name. It works with free models and with your own provider keys.
+- `POST /v1/ask` asks for one answer to text, images, sound or a video. It uses the AI plans you already pay for, so it needs a paired
+  computer. A paid call happens only if you ask for one, on your own key, under a limit in dollars that you send with it.
+- `/mcp` offers the same to AI agents, as an MCP server.
+- `GET /v1/key` says which key you are using and how much of it is left today. It starts nothing.
+
+Send the key as `Authorization: Bearer <key>`. [vid2lang](https://github.com/wecankeepit/vid2lang) asks for its answers this way when you
+choose bloomwinnow in its settings.
 
 ```
 src/                 the page: React, TypeScript, Tailwind
@@ -32,6 +45,7 @@ functions/src/       the server: Firebase Functions
   engine/            majority judgment
   prompts.ts         what the seats are asked
   cascade.ts         free models, and the next one when one fails
+  api.ts, mcp.ts     the same council for your own programs
   sites.ts           other websites allowed to ask this council
 box/                 the small prompt box at the foot of the page, for changing the page and asking about it
 runner/, hermes/     the agents, as two Cloud Run services (both optional)

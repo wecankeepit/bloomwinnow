@@ -15,6 +15,7 @@ import { useProviderModelLoader, useProviderModelsVersion } from './hooks/usePro
 import { usePerplexityConnect } from './hooks/usePerplexityConnect'
 import { useSecrets } from './hooks/useSecrets'
 import { useBridge } from './hooks/useBridge'
+import { useApiKeys } from './hooks/useApiKeys'
 import { usePaymentsProfile } from './hooks/usePaymentsProfile'
 import { secretsHeld } from './council/payments-view'
 import { actingComposerLine, isBridgeRoot, seatRefusal, setBridgeView, subscribeBridge } from './council/bridge'
@@ -56,6 +57,7 @@ export default function App() {
   const profile = usePaymentsProfile(user?.uid, isAnonymous, paired)
   // What the chips may offer: the stored keys, plus the profile's offered entries while the switch is on (payg.ts heldKinds).
   const secrets: Secrets = useMemo(() => secretsHeld(Object.keys(held), profile), [held, profile])
+  const apiKeys = useApiKeys(user?.uid, isAnonymous)
   // §14.2a: the selector's bridge rows read this; re-checked every 15 s so "online" turns "offline" on its own.
   useEffect(() => {
     const publish = () => {
@@ -91,13 +93,14 @@ export default function App() {
       subscriptions,
       setSubscriptions,
       bridge,
+      apiKeys,
       ...(profile ? { profile } : {}),
       connects: {
         'openrouter-pkce': { connect: () => void connectOR(), status: orStatus },
         'perplexity-mcp': { connect: () => void connectPX(), status: pxStatus },
       },
     }),
-    [held, removeSecret, setDefaultSecret, pasteSecrets, subscriptions, setSubscriptions, bridge, profile, connectOR, orStatus, connectPX, pxStatus],
+    [held, removeSecret, setDefaultSecret, pasteSecrets, subscriptions, setSubscriptions, bridge, apiKeys, profile, connectOR, orStatus, connectPX, pxStatus],
   )
   const { catalog } = useCatalog()
   const { harnesses } = useHarnesses()

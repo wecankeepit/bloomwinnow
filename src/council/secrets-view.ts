@@ -5,15 +5,9 @@
 import { BUILT_CONNECTORS, builtRunnable, ROOTS, SECRETS, findRoot, normalizeRequirement, type SecretDef, type SecretKind, type SecretType } from './catalog'
 import type { HarnessEntry } from './harnesses'
 
-/**
- * Settings groups in display order; subscription logins (none offered, §5.3) would sit with
- * sign-ins. `search`: api-keys whose def is in the search group (Brave, Exa), shown apart.
- */
-export const SECRET_GROUPS: { title: string; types: SecretType[]; empty: string; search?: boolean }[] = [
-  { title: 'API keys', types: ['api-key'], empty: '' },
-  { title: 'Search', types: ['api-key'], empty: '', search: true },
-  { title: 'Plan keys', types: ['plan-key'], empty: "coding-plan keys (Kimi, GLM, Alibaba) aren't accepted: their terms forbid use from a server; their pay-as-you-go keys above are fine" },
-  { title: 'Sign-ins', types: ['oauth', 'subscription-login'], empty: '' },
+export const SECRET_GROUPS: { title: string; types: SecretType[] }[] = [
+  { title: 'API keys', types: ['api-key', 'plan-key'] },
+  { title: 'Sign-ins', types: ['oauth', 'subscription-login'] },
 ]
 
 export interface Unlock {
@@ -68,11 +62,10 @@ export function unlocksOf(def: SecretDef, harnesses: HarnessEntry[]): Unlock[] {
 export function secretGroups(
   held: Partial<Record<string, { hint: string; keys?: { id: string; label: string; hint: string; isDefault: boolean }[] }>>,
   harnesses: HarnessEntry[],
-): { title: string; empty: string; rows: SecretRowView[] }[] {
+): { title: string; rows: SecretRowView[] }[] {
   return SECRET_GROUPS.map((g) => ({
     title: g.title,
-    empty: g.empty,
-    rows: SECRETS.filter((d) => g.types.includes(d.type) && (d.group === 'search') === !!g.search).map((def) => ({
+    rows: SECRETS.filter((d) => g.types.includes(d.type) && (!!d.connect || !!held[d.kind])).map((def) => ({
       def,
       ...(held[def.kind] ? { held: { hint: held[def.kind]!.hint, ...(held[def.kind]!.keys ? { keys: held[def.kind]!.keys } : {}) } } : {}),
       unlocks: unlocksOf(def, harnesses),

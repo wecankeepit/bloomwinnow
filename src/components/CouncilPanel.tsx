@@ -32,7 +32,7 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
   /** The keys settings: held secrets and how to remove or connect them. */
   /** Why a provider's model list could not load, by provider id. */
   providerErrors?: Record<string, string>
-  keys: Pick<SecretsSettingsProps, 'held' | 'removeSecret' | 'connects' | 'setDefaultSecret' | 'pasteSecrets' | 'subscriptions' | 'setSubscriptions' | 'bridge' | 'apiKeys' | 'profile'>
+  keys: Pick<SecretsSettingsProps, 'held' | 'removeSecret' | 'connects' | 'setDefaultSecret' | 'subscriptions' | 'setSubscriptions' | 'bridge' | 'apiKeys' | 'profile'>
   /** Expanded chip mode: shared with the transcript's answer chips. */
   verbose: boolean
   onToggleVerbose: () => void
@@ -56,7 +56,6 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
       setTools: c.setTools,
       setPermissions: c.setPermissions,
       ...(turn ? { turn } : {}),
-      addSecret: c.addSecret,
       isAnonymous: account.isAnonymous,
       signIn: account.signIn,
       connects: keys.connects,
@@ -64,7 +63,7 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
       providerErrors,
       grounding: c.grounding,
     }),
-    [c.catalog, c.harnesses, c.stop, c.secrets, c.setHarness, c.setModel, c.setEffort, c.setTools, c.setPermissions, c.thinking, turn, c.addSecret, account.isAnonymous, account.signIn, keys.connects, c.grounding, keys.subscriptions, providerErrors],
+    [c.catalog, c.harnesses, c.stop, c.secrets, c.setHarness, c.setModel, c.setEffort, c.setTools, c.setPermissions, c.thinking, turn, account.isAnonymous, account.signIn, keys.connects, c.grounding, keys.subscriptions, providerErrors],
   )
   // §13.3 enough judges, said before sending: seats that output media need two seats that can grade and see it.
   const shortfall = useMemo(() => judgeShortfall(c.peers, c.catalog), [c.peers, c.catalog])
@@ -147,7 +146,6 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
           <SecretsSettings
             {...keys}
             harnesses={c.harnesses}
-            addSecret={c.addSecret}
             isAnonymous={account.isAnonymous}
             signIn={account.signIn}
           />

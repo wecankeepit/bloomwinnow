@@ -1,3 +1,4 @@
+import { keyMissing } from './payg.js'
 
 export interface StoredKey {
   label: string
@@ -113,7 +114,7 @@ export async function keyForTurn(
   kind: string,
   label: string,
 ): Promise<{ ok: true; key: string } | { ok: false; message: string }> {
-  if (turn.anonymous || !turn.uid) return { ok: false, message: `sign in with Google and add your ${label}` }
+  if (turn.anonymous || !turn.uid) return { ok: false, message: `sign in with Google and ${keyMissing(kind, label)}` }
   const key = defaultValue((await read(turn.uid))?.[kind])
-  return key ? { ok: true, key } : { ok: false, message: `add your ${label}` }
+  return key ? { ok: true, key } : { ok: false, message: keyMissing(kind, label) }
 }

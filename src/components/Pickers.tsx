@@ -1,7 +1,7 @@
-import { useState } from 'react'
 import { KeyRound } from 'lucide-react'
 import { Combobox, type Option } from './Combobox'
 import { Popover } from './Popover'
+import { keyMissing } from '../../functions/src/payg'
 import { SECRET_LABEL, canonicalRootId, findRoot, findRoute, findSecret, freeSources, type SecretKind } from '../council/catalog'
 import type { Connects } from './SecretsSettings'
 import { loadProviderModels } from '../hooks/useProviderModels'
@@ -36,7 +36,6 @@ export interface PickerDeps {
   /** The council's thinking level for the next turn (absent: each harness's own), for the full view's line. */
   thinking?: Thinking
   /** Resolves to an error message, or null on success. */
-  addSecret: (kind: SecretKind, value: string) => Promise<string | null>
   /** Adding secrets needs a Google account; anonymous users are offered sign-in instead. */
   isAnonymous: boolean
   signIn: () => void
@@ -111,7 +110,7 @@ export function HarnessPicker({ anchor, peer, evaluation, deps, onClose }: Base 
           </div>
         ) : (
           <>
-            <ConnectOrPaste kind={evaluation.missing[0]!} deps={deps} />
+            <AddKey kind={evaluation.missing[0]!} deps={deps} />
           </>
         ))}
     </Popover>
@@ -347,63 +346,21 @@ function mediaCategoryOptions(peer: Peer, catalog: ModelEntry[], secrets: Secret
 const mediaOptions = (media: ModelEntry[], needTools: boolean): Option[] =>
   mediaSections(media).map(({ section, x }) => ({ id: x.id, label: x.id, hint: modelHint(x, needTools), locked: x.alive === false, group: section }))
 
-/** The key a pick needs: a Connect button where the kind has a flow, a paste field where it can be verified. */
-function ConnectOrPaste({ kind, deps }: { kind: SecretKind; deps: PickerDeps }) {
+/** The key a pick needs: a Connect button where the kind has a flow, else where to share it from. */
+function AddKey({ kind, deps }: { kind: SecretKind; deps: PickerDeps }) {
   const def = findSecret(kind)
   const flow = def?.connect ? deps.connects?.[def.connect] : undefined
   return (
-    <>
-      {flow && (
-        <div className="mt-2 flex items-center gap-2 text-sm">
-          <KeyRound size={14} className="text-muted-foreground" />
-          <button type="button" onClick={flow.connect} className="rounded-md border border-border px-2 py-1 hover:bg-muted">
-            connect {def!.vendor}
-          </button>
-          {def!.verify && <span className="text-xs text-muted-foreground">or paste a key</span>}
-          {flow.status.state === 'error' && <span className="basis-full text-xs text-red-500">{flow.status.message}</span>}
-        </div>
-      )}
-      {(def?.verify || !flow) && <SecretEntry kind={kind} onAdd={deps.addSecret} />}
-    </>
-  )
-}
-
-export function SecretEntry({ kind, onAdd }: { kind: SecretKind; onAdd: (kind: SecretKind, value: string) => Promise<string | null> }) {
-  const [value, setValue] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const submit = async () => {
-    if (busy || !value.trim()) return
-    setBusy(true)
-    const err = await onAdd(kind, value.trim())
-    setBusy(false)
-    setError(err)
-    if (!err) setValue('')
-  }
-  if (!findSecret(kind)?.verify)
-    return (
-      <div className="mt-2 flex items-center gap-2 text-sm">
-        <KeyRound size={14} className="text-muted-foreground" />
-        <button type="button" disabled className="rounded-md border border-border px-2 py-1 text-muted-foreground">
-          {SECRET_LABEL[kind]} (coming)
-        </button>
-      </div>
-    )
-  return (
     <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
       <KeyRound size={14} className="shrink-0 text-muted-foreground" />
-      <input
-        type="password"
-        value={value}
-        onChange={(e) => { setValue(e.target.value); setError(null) }}
-        onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
-        placeholder={`paste your ${SECRET_LABEL[kind]}`}
-        className={`min-w-0 flex-1 rounded-md border bg-background px-2 py-1 outline-none focus:border-foreground ${error ? 'border-red-500' : 'border-border'}`}
-      />
-      <button type="button" onClick={() => void submit()} disabled={busy} className="rounded-md border border-border px-2 py-1 hover:bg-muted disabled:opacity-50">
-        {busy ? 'verifying…' : 'verify'}
-      </button>
-      {error && <span className="basis-full text-xs text-red-500">{error}</span>}
+      {flow ? (
+        <button type="button" onClick={flow.connect} className="rounded-md border border-border px-2 py-1 hover:bg-muted">
+          connect {def!.vendor}
+        </button>
+      ) : (
+        <span className="text-muted-foreground">{keyMissing(kind, SECRET_LABEL[kind])}</span>
+      )}
+      {flow?.status.state === 'error' && <span className="basis-full text-xs text-red-500">{flow.status.message}</span>}
     </div>
   )
 }

@@ -96,3 +96,12 @@ export function standing(turn: { status?: string; error?: string } | undefined, 
   const model = good.to?.model && good.to.model !== 'default' ? good.to.model.split('/').pop() : ''
   return { at: 'answered', text: good.response!.text!, by: [nameOf(siteOf(good.to?.root)), model].filter(Boolean).join(', ') }
 }
+
+/** A failed Google sign-in in plain words. Google can turn a browser away in its own window; then this page only learns that the window was closed. */
+export function signInProblem(err: unknown): string {
+  const code = String((err as { code?: unknown } | undefined)?.code ?? '')
+  if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/.test(code)) return 'Google’s window closed before you were signed in. You can try again. If Google said that this browser may not be secure, try an ordinary window instead of a private one, or another browser.'
+  if (/popup-blocked/.test(code)) return 'Your browser kept Google’s window from opening. Allow pop-up windows for this page and try again.'
+  if (/network-request-failed|timeout/.test(code)) return 'Google could not be reached. Check your connection and try again.'
+  return 'The sign-in did not work. Try again, or in another browser.'
+}

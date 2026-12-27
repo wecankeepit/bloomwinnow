@@ -4,7 +4,7 @@
  * heldKinds), and the keys screen's read-only view of the profile's pay-per-use entries. Pure, so
  * it is tested without React.
  */
-import { PAYMENTS_PROFILE, heldKinds, offered, SEALED_PROVIDERS, unusableWords, type Profile } from '../../functions/src/payg'
+import { PAYMENTS_PROFILE, heldKinds, kindOfProvider, LONE_KINDS, offered, paygFor, SEALED_PROVIDERS, twoKeys, unusableWords, type Profile } from '../../functions/src/payg'
 import type { Secrets } from './council'
 
 /** The page's Secrets map (kind → true) from the stored kinds (users/{uid}.held) and the profile. */
@@ -14,7 +14,7 @@ export function secretsHeld(stored: Iterable<string>, profile: Profile | undefin
   return s as Secrets
 }
 
-export const ONEBROWSER_LINE = "pay-per-use keys are kept in onebrowser on your Mac: add, share, cap or remove them on onebrowser's dashboard; bloomwinnow only reads this list"
+export const ONEBROWSER_LINE = "pay-per-use keys are kept in onebrowser, on your own computer: add, share, cap or remove them on onebrowser's dashboard. bloomwinnow gets a locked copy of each key you share and opens it only for a call"
 
 export interface PaygRow {
   id: string
@@ -26,7 +26,7 @@ export interface PaygRow {
   cap: string
   /** "$1.20 today", or "" when the profile gives no figure. */
   spentToday: string
-  /** Offered to seats here (shared, usable, an inference key of a provider whose seats open a sealed key). */
+  /** Offered to seats here (shared, usable, and a key that a seat here opens). */
   used: boolean
   /** Why a listed entry is not offered, in words. */
   why?: string
@@ -41,6 +41,10 @@ export function paygRows(profile: Profile | undefined): PaygRow[] {
       ? 'not shared with bloomwinnow'
       : !e.usable
         ? `not usable now (${unusableWords(e)})`
+        : LONE_KINDS.has(kindOfProvider(e.provider))
+          ? paygFor(profile?.payg, kindOfProvider(e.provider)) === e
+            ? undefined
+            : twoKeys(profile?.payg, kindOfProvider(e.provider), e.provider) ?? `a ${e.kind} key: not offered to seats`
         : !offered(e)
           ? `a ${e.kind} key: not offered to seats`
           : !SEALED_PROVIDERS.has(e.provider)

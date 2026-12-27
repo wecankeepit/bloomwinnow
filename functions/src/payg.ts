@@ -1,4 +1,5 @@
 import { PROVIDERS } from './providers.js'
+import { normalizeRequirement } from './secrets.js'
 
 export const PAYMENTS_PROFILE = true
 
@@ -57,7 +58,7 @@ export interface Profile {
   schemeNotes?: string[]
 }
 
-export const PROFILE_MAX_AGE_MS = 24 * 60 * 60_000
+export const PROFILE_MAX_AGE_MS = 7 * 24 * 60 * 60_000
 
 export const VERIFIED_MAX_AGE_MS = 24 * 60 * 60_000
 
@@ -192,9 +193,35 @@ export const offered = (e: Pick<PaygEntry, 'shared' | 'usable' | 'kind'>) => e.s
 /** Providers whose seats open a sealed key at call time (B3): the direct chat seats, providerchat.ts PROVIDER_ROOTS. */
 export const SEALED_PROVIDERS: ReadonlySet<string> = new Set(PROVIDERS.filter((p) => !p.media && p.wires.includes('chat') && p.id !== 'openrouter').map((p) => p.id))
 
-/** The first offered entry for a provider, for a provider whose seats can use one. */
-export const paygFor = (payg: readonly PaygEntry[] | undefined, provider: string): PaygEntry | undefined =>
-  SEALED_PROVIDERS.has(provider) ? payg?.find((e) => e.provider === provider && offered(e)) : undefined
+/**
+ * Kinds (secrets.ts) with no direct chat seat whose seats open a sealed key too: fal's media seats and the agents that run on a key of their own. onebrowser may
+ * hold such a key under a name it does not know, `other:Manus`; kindOfProvider reads it.
+ */
+export const LONE_KINDS: ReadonlySet<string> = new Set(['fal', 'manus', 'letta', 'perplexity', 'moonshot-cn'])
+
+/** The secret kind a profile entry's provider names: its own id, or for `other:<name>` the kind that name is an alias of (else the name, lower case). */
+export const kindOfProvider = (provider: string): string => (/^other:/i.test(provider) ? normalizeRequirement(provider.slice(6).trim().replace(/\s+/g, '-')) : provider)
+
+/** The entries of one LONE_KINDS kind that could pay: shared, usable, and of kind inference, media or none (fal's are media). */
+const loneEntries = (payg: readonly PaygEntry[] | undefined, kind: string) =>
+  LONE_KINDS.has(kind) ? (payg ?? []).filter((e) => kindOfProvider(e.provider) === kind && e.shared && e.usable && (e.kind === undefined || e.kind === 'inference' || e.kind === 'media')) : []
+
+/** The entry that pays for a kind: the first offered one for a SEALED_PROVIDERS provider; for a LONE_KINDS kind the only one, and none when there are two. */
+export function paygFor(payg: readonly PaygEntry[] | undefined, kind: string): PaygEntry | undefined {
+  if (SEALED_PROVIDERS.has(kind)) return payg?.find((e) => e.provider === kind && offered(e))
+  const lone = loneEntries(payg, kind)
+  return lone.length === 1 ? lone[0] : undefined
+}
+
+/** Why no entry of a kind pays though some could: two are shared and nothing says which. */
+export function twoKeys(payg: readonly PaygEntry[] | undefined, kind: string, label: string): string | undefined {
+  const n = loneEntries(payg, kind).length
+  return n > 1 ? `onebrowser shares ${n} of these keys (${label}) and bloomwinnow is not told which pays, so none is used` : undefined
+}
+
+/** What to do about a missing key, in one voice: OpenRouter is connected here, every other key is shared from onebrowser. */
+export const keyMissing = (kind: string, label: string) =>
+  kind === 'openrouter' ? 'connect OpenRouter' : kind === 'perplexity-computer' ? 'connect Perplexity' : `share your ${label} with bloomwinnow in onebrowser`
 
 /**
  * The one function (§16.5): the kinds an account holds. A kind is held when the account still has
@@ -204,7 +231,7 @@ export const paygFor = (payg: readonly PaygEntry[] | undefined, provider: string
 export function heldKinds(stored: Iterable<string>, payg: readonly PaygEntry[] | undefined, on: boolean = PAYMENTS_PROFILE): Set<string> {
   const out = new Set(stored)
   if (!on) return out
-  for (const e of payg ?? []) if (paygFor([e], e.provider)) out.add(e.provider)
+  for (const k of [...SEALED_PROVIDERS, ...LONE_KINDS]) if (paygFor(payg, k)) out.add(k)
   return out
 }
 

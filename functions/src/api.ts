@@ -32,7 +32,8 @@ import { dbReader, readCatalog, readCatalogs, readHeartbeat } from './bridgemerg
 import { HELD_SURFACES, NO_TOOLS_AT_ALL, asCatalog, isProgram, listsNone } from './programseats.js'
 import { siteOwnToolsOn } from './clientsites.js'
 import { SURFACE_OF, channelPlans, frontAskOf, simpleCouncil, simpleView, waitingOf, type FrontAsk, type NotCounted, type Waiting } from './simpleask.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, PICTURE, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
+import { PICTURE_WORDS, isPictureBody, isPictureRun, pictureAskOf, pictureOf, pictureOrder, pictureSeatAt, pictureSites, pictureView, type PictureSeat } from './picture.js'
 import { ImagesError, fetchImages, filesNotTaken, imagesProblem, needOf, noPlanTakesLine, type FetchedImage, type FileFacts, type ImageFetch, type ImageNeed } from './askimages.js'
 import { storageBlobs, type Blobs } from './artifacts.js'
 import { UPLOAD_ID, uploadPath } from './uploads.js'
@@ -680,6 +681,11 @@ export interface ApiDeps {
   audio?: boolean
   /** §15.22 GENERAL_ASK (tests pass their own): POST /v1/ask takes `need`. */
   general?: boolean
+  /** §15.27 PICTURE (tests pass their own): POST /v1/ask takes need.out image. */
+  picture?: boolean
+  /** §15.27 the start of a picture's run, and the store its file is read from (tests pass their own). */
+  startPicture?: typeof startPicture
+  blobs?: Pick<Blobs, 'grantRead' | 'readUrl' | 'stat'>
   /** §15.22 what the free measure reads (the bridge's catalogs and heartbeat) and how it prices a paid step; tests pass stubs. */
   generalWorld?: (db: Firestore, who: ApiCaller, g: GeneralAsk) => GeneralWorld
   /** §15.22 slice 3: the operator's scheme (tests); absent: read from the payments profile. */
@@ -785,6 +791,8 @@ async function handle(req: { method: string; path: string; route: string; header
     // §15.18 the simple ask: refused before anything is read when an input is wrong.
     const front = d.front ?? FRONT_DOOR
     // §15.22 the general ask: `need` is the whole ask. While GENERAL_ASK is off this line is not reached and `need` is an unknown field, refused by name below.
+    // §15.27 a picture: while its switch is off the ask is read by the general ask, which refuses it.
+    if (front && (d.picture ?? PICTURE) && isPictureBody(req.body)) return pictureAsk(db, who, req, d, p)
     if (front && (d.general ?? GENERAL_ASK) && req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.hasOwn(req.body, 'need')) return generalAsk(db, who, req, d, p, front)
     // §15.20 kind video: a direct, paid Google call on the account's own key, as a job (not a council run).
     if (front && (d.video ?? ASK_VIDEO) && (req.body as { kind?: unknown } | null | undefined)?.kind === 'video') return videoAsk(db, who, req, d, p)
@@ -802,9 +810,9 @@ async function handle(req: { method: string; path: string; route: string; header
     const v = await d.readRun(db, uid, route.cid, route.tid, true)
     p.run = { uid, cid: route.cid, tid: route.tid, status: String(v.status ?? '') || undefined }
     const hold = v.finished === true ? 0 : holdFor(wait, p, d)
-    if (!hold) return { status: 200, body: readShape(v) }
+    if (!hold) return { status: 200, body: await askShape(v, d) }
     await d.waitFor(db, route.cid, route.tid, hold, (s) => (p.run!.status = s))
-    return { status: 200, body: readShape(await d.readRun(db, uid, route.cid, route.tid, true)) }
+    return { status: 200, body: await askShape(await d.readRun(db, uid, route.cid, route.tid, true), d) }
   }
   if (route.name === 'cancel') {
     await d.stopTurn(uid, route.cid, route.tid)
@@ -872,6 +880,87 @@ async function textAsk(db: Firestore, who: ApiCaller, req: { body: unknown; quer
   const hold = holdFor(wait, p, d)
   if (hold) await d.waitFor(db, cid, tid, hold, (s) => (p.run!.status = s))
   return { status: wait ? 200 : 202, body: shape(simpleView(await d.readRun(db, uid, cid, tid, true))) }
+}
+
+/** §15.27 the start of a picture's run: the first site, in the order, that can draw now; none, and the ask is refused with each site's reason (503 when only for a while). */
+export async function startPicture(db: Firestore, who: ApiCaller, ask: { prompt: string; requestId?: string }, order: readonly Sub[], d: StartDeps, starting: () => void): Promise<{ cid: string; tid: string }> {
+  const { uid } = who
+  const whole = await bridgeProblem(db, uid, false, Date.now(), [])
+  if (whole) throw new HttpsError('failed-precondition', whole)
+  const [catalogs, hb] = await Promise.all([
+    readCatalogs(dbReader(db), uid).then((s) => s.map((x) => asCatalog(x.data, x.id)).filter((x): x is SiteCatalog => !!x)),
+    readHeartbeat(dbReader(db), uid),
+  ])
+  const waiting = new Map<string, Waiting | undefined>()
+  const skip = subsSkip(db, uid, { programs: false, alone: true, later: false, heartbeat: (cat) => waiting.set(cat.site, waitingOf(hb, cat, Date.now(), { front: true })), front: { hb }, full: (cat, until) => waiting.set(cat.site, { kind: 'allowance', until }) })
+  const passedOver: Array<{ site: string; reason: string }> = []
+  let found: { seat: PictureSeat; sub: Sub } | undefined
+  for (const sub of order) {
+    const sites = pictureSites(catalogs, sub)
+    if (!sites.length) passedOver.push({ site: sub, reason: 'your bridge publishes no web site for it' })
+    for (const cat of sites) {
+      if (found) break
+      const s = pictureSeatAt(cat)
+      const why = 'refuse' in s ? s.refuse : await skip({ ...s.seat, role: 'council', color: '' } as Peer, cat)
+      if (why || 'refuse' in s) passedOver.push({ site: cat.site, reason: (why ?? '').slice(0, 300) })
+      else found = { seat: s.seat, sub }
+    }
+    if (found) break
+  }
+  if (!found) {
+    const line = `none of your subscriptions can draw a picture now: ${passedOver.map((x) => `${x.site}: ${x.reason}`).join('; ')}`
+    const ws = passedOver.map((x) => waiting.get(x.site))
+    if (ws.length && ws.every((w) => w)) {
+      const until = ws.flatMap((w) => (w!.kind === 'allowance' && w!.until ? [w!.until] : [])).sort((a, b) => Date.parse(a) - Date.parse(b))[0]
+      throw new HttpsError('unavailable', line, { reason: ws.some((w) => w!.kind === 'allowance') ? 'allowance' : 'down', ...(until ? { until } : {}) })
+    }
+    throw new HttpsError('failed-precondition', line)
+  }
+  const meta = { kind: 'image', channel: 'web', sub: found.sub, spend: 'on_sub_only', ...(ask.requestId ? { requestId: ask.requestId } : {}), ...(passedOver.length ? { passedOver } : {}) }
+  await markInteractive(db, uid).catch(() => {})
+  return startRun(db, who, { prompt: found.seat.tools ? ask.prompt : PICTURE_WORDS + ask.prompt, council: { peers: [found.seat] } }, d, starting, { ask: meta })
+}
+
+async function pictureAsk(db: Firestore, who: ApiCaller, req: { body: unknown; query: Record<string, unknown> }, d: ApiDeps, p: Progress): Promise<Answer> {
+  const { uid } = who
+  const ask = pictureAskOf(req.body, 'POST /v1/ask')
+  if ('refuse' in ask) throw new HttpsError('invalid-argument', ask.refuse)
+  const wait = waitSeconds((req.body as { wait?: unknown }).wait ?? req.query.wait, holdCap(p))
+  const op = await ownerPlans(db, d, uid)
+  const order = pictureOrder(ask.first, op?.listed ? op.plans : undefined)
+  if (!order.length) throw new HttpsError('failed-precondition', "the order saved on onebrowser's payments page lists neither ChatGPT nor Gemini, the subscriptions whose sites draw pictures; name one as first")
+  // The front door's own requestId record: the same one within 24 hours is the same run.
+  const got = await frontStart(db, who, { ...(ask.requestId ? { requestId: ask.requestId } : {}) } as FrontAsk, () => (d.startPicture ?? startPicture)(db, who, ask, order, d, () => (p.starting = true)), true, d.warn)
+  if ('held' in got) return { status: 202, body: got.held }
+  const { cid, tid } = got.run
+  p.starting = false
+  p.run = { uid, cid, tid, status: 'queued' }
+  if (p.late) d.warn('api: a run started after the request had been answered at its deadline', { key: shortId(who.id), cid, tid })
+  const hold = holdFor(wait, p, d)
+  if (hold) await d.waitFor(db, cid, tid, hold, (s) => (p.run!.status = s))
+  const v = await d.readRun(db, uid, cid, tid, false)
+  // The requestId named a run of another kind: that run, in its own shape.
+  const body = await askShape(v, d)
+  return { status: v.finished === true ? 200 : 202, body: got.again ? { ...body, again: true } : body }
+}
+
+/** §15.27 a run read by GET /v1/ask: a picture's with a link to its file (the object's own read address, made when it has none, good while the file is kept), any other as readShape has it. */
+async function askShape(v: Record<string, unknown>, d: Pick<ApiDeps, 'blobs'>): Promise<Record<string, unknown>> {
+  if (!isPictureRun(v)) return readShape(v)
+  const pic = v.finished === true ? pictureOf(v) : undefined
+  if (!pic) return pictureView(v, undefined)
+  const blobs = d.blobs ?? storageBlobs()
+  let link: { url: string } | 'gone' | undefined
+  try {
+    if (!(await blobs.stat(pic.path))) link = 'gone'
+    else {
+      const url = (await blobs.readUrl?.(pic.path)) ?? (await blobs.grantRead?.(pic.path))?.url
+      if (url) link = { url }
+    }
+  } catch {
+    link = undefined
+  }
+  return pictureView(v, link)
 }
 
 /**
@@ -1004,6 +1093,7 @@ export function waitOfError(err: HttpsError): { reason?: 'allowance' | 'down'; u
   if (err.code !== 'unavailable' || !d || (d.reason !== 'allowance' && d.reason !== 'down')) return {}
   return { reason: d.reason, ...(typeof d.until === 'string' && d.until ? { until: d.until } : {}) }
 }
+
 
 /** §15.10 the OpenAI-compatible paths answer in OpenAI's error shape (with our code). */
 const openaiPath = (p: Progress) => p.route?.name === 'chat' || p.route?.name === 'models'

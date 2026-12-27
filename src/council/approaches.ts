@@ -8,7 +8,7 @@
  * Pure, so it is tested without React.
  */
 import { RUNNER_KEY_ONLY, RUNNER_WIRES, type Wire } from '../../functions/src/runner-wires'
-import { ROOTS, findSecret, requirementLabel, type SecretKind } from './catalog'
+import { ROOTS, howToAdd, requirementLabel, type SecretKind } from './catalog'
 
 /** The part of a ProviderDef (functions/src/providers.ts, §12.2) the selector needs. */
 export interface ProviderLite {
@@ -26,7 +26,7 @@ export interface Approach {
   /** Short chip text: "free · our container", "api · deepseek.com". */
   label: string
   lit: boolean
-  /** What would light a grayed approach: "needs Google AI key · paste". */
+  /** What would light a grayed approach: "needs Google AI key · share from onebrowser". */
   why?: string
   /** What picking it sets on the seat (absent on a grayed bridge). */
   target?: { rootId: string; routeId: string }
@@ -43,11 +43,6 @@ export interface ApproachContext {
 
 /** Harnesses the bridge proposal names, and the subscription that would light each. */
 const BRIDGE: Record<string, string> = { 'claude-code': 'anthropic', codex: 'openai' }
-
-const how = (kind: string) => {
-  const d = findSecret(kind)
-  return d?.connect && d.verify ? 'connect or paste' : d?.connect ? 'connect' : 'paste'
-}
 
 /** The runner root for a harness, when the runner image ships an adapter for it. */
 export const runnerRootId = (harness: string) => (RUNNER_WIRES[harness] || RUNNER_KEY_ONLY[harness] ? `${harness}@bloomwinnow` : undefined)
@@ -86,7 +81,7 @@ export function approachesFor(harness: string, ctx: ApproachContext): Approach[]
     // One provider (Claude Code on Anthropic, Gemini CLI on Google): name its key and how to add it.
     if (!mine.length && fit.length === 1) {
       const p = fit[0]!
-      out.push({ mode: 'api', label: `api · ${p.host}`, lit: false, why: `needs ${requirementLabel(p.kind)} · ${how(p.kind)}` })
+      out.push({ mode: 'api', label: `api · ${p.host}`, lit: false, why: `needs ${requirementLabel(p.kind)} · ${howToAdd(p.kind)}` })
     } else if (!mine.length && fit.length) out.push({ mode: 'api', label: 'api · your key', lit: false, why: `needs a key for ${fit.slice(0, 3).map((p) => p.host).join(', ')}${fit.length > 3 ? '…' : ''}` })
   }
   // Vendor-hosted roots on a user's key or sign-in (antigravity@google.com, hermes@nous).
@@ -96,7 +91,7 @@ export function approachesFor(harness: string, ctx: ApproachContext): Approach[]
       mode: 'api',
       label: `${r.mode ?? 'api'} · ${r.host}`,
       lit,
-      ...(lit ? {} : { why: `needs ${requirementLabel(r.requirement!)} · ${how(r.requirement!)}` }),
+      ...(lit ? {} : { why: `needs ${requirementLabel(r.requirement!)} · ${howToAdd(r.requirement!)}` }),
       target: { rootId: r.id, routeId: r.routes[0]!.id },
     })
   }

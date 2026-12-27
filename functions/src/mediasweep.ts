@@ -10,6 +10,7 @@ import type { Turn } from './run-types.js'
 import { wakeDeadLegs, wakeDueTurns } from './run.js'
 import { dispatch, ownerIdle } from './bridgeseats.js'
 import { findSecret } from './secrets.js'
+import { paidKeyForCall, recordSpend, sealSecretValue, sealSecrets, type PaidKey } from './paidkey.js'
 
 const OPENROUTER_KEY = defineSecret('OPENROUTER_KEY')
 
@@ -24,6 +25,10 @@ export interface MediaJobRecord {
   anonymous: boolean
   payer: 'user' | 'bloomwinnow'
   provider: 'openrouter' | 'fal'
+  /** The job was started with the fal key onebrowser shares (its sealed copy), not one stored here: it is looked at with that key, and its cost goes in a spend row (§16.3). */
+  sealed?: boolean
+  model?: string
+  step?: string
   job?: MediaJob
   generationId?: string
   createdAt: number
@@ -42,7 +47,7 @@ export interface SweepDeps {
   /** bloomwinnow's OpenRouter key (":free" seats). */
   systemKey: () => string
   /** The turn owner's own default key for a kind; undefined when they hold none (or are anonymous). */
-  userKey: (uid: string, kind: 'openrouter' | 'fal', anonymous: boolean) => Promise<string | undefined>
+  userKey: (uid: string, kind: 'openrouter' | 'fal', anonymous: boolean, sealed: boolean) => Promise<string | PaidKey | undefined>
 }
 
 export interface SweepCounts {
@@ -80,7 +85,9 @@ export async function sweepOnce(d: SweepDeps, limit = 40): Promise<SweepCounts> 
         await doc.ref.delete()
         continue
       }
-      const key = r.payer === 'bloomwinnow' ? d.systemKey() : await d.userKey(r.uid, r.provider, r.anonymous)
+      const got = r.payer === 'bloomwinnow' ? d.systemKey() : await d.userKey(r.uid, r.provider, r.anonymous, r.sealed === true)
+      const paid = typeof got === 'object' ? got : undefined
+      const key = typeof got === 'object' ? (got.ok ? got.key : undefined) : got
       const expired = now() >= r.giveUpAt
 
       if (r.kind === 'cost') {
@@ -161,6 +168,7 @@ export async function sweepOnce(d: SweepDeps, limit = 40): Promise<SweepCounts> 
         late: { outcome: 'stored', at: Timestamp.now(), note },
         trace: FieldValue.arrayUnion(statusLine(`late result: ${note}`)),
       })
+      await recordSpend(d.db, r.uid, paid, { id: `${r.eid}-late`, model: r.model ?? 'fal', step: r.step ?? 'respond', requestId: r.event, result: { ok: true, ...(c.cost !== undefined ? { usage: { cost: c.cost } } : {}) }, at: now() })
       await settleTurn(d.db, r, 'stored')
       if (r.synthesis && (kept || c.text)) {
         // The late synthesis replaces the standing rank-1 output.
@@ -181,14 +189,16 @@ export async function sweepOnce(d: SweepDeps, limit = 40): Promise<SweepCounts> 
 const readSecrets = async (uid: string) => (await getFirestore().doc(`users/${uid}/private/secrets`).get()).data()
 
 /** Every five minutes: late media results and speech costs (the second scheduler job; three are free). */
-export const sweepMedia = onSchedule({ schedule: 'every 5 minutes', timeZone: 'UTC', secrets: [OPENROUTER_KEY], timeoutSeconds: 300, memory: '1GiB', retryCount: 0 }, async () => {
+export const sweepMedia = onSchedule({ schedule: 'every 5 minutes', timeZone: 'UTC', secrets: [OPENROUTER_KEY, ...sealSecrets()], timeoutSeconds: 300, memory: '1GiB', retryCount: 0 }, async () => {
   const db = getFirestore()
   const counts = await sweepOnce({
     db,
     blobs: storageBlobs(),
     systemKey: () => OPENROUTER_KEY.value(),
-    userKey: async (uid, kind, anonymous) => {
+    userKey: async (uid, kind, anonymous, sealed) => {
       if (kind === 'openrouter') return anonymous ? undefined : defaultValue((await readSecrets(uid))?.openrouter)
+      // Looking is not starting: no cap, or the cap this very job reached would keep us from what was paid for.
+      if (sealed) return paidKeyForCall({ db, secret: sealSecretValue }, { uid, provider: 'fal', stored: undefined, label: findSecret('fal')?.label ?? 'fal.ai key', purpose: 'list' })
       const k = await keyForTurn(readSecrets, { uid, anonymous }, 'fal', findSecret('fal')?.label ?? 'fal.ai key')
       return k.ok ? k.key : undefined
     },

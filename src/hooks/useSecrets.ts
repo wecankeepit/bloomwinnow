@@ -22,16 +22,6 @@ export interface Held {
 export type SubscriptionKind = 'google' | 'openai' | 'anthropic' | 'nous' | 'opencode'
 export type Subscriptions = Partial<Record<SubscriptionKind, true>>
 
-/** One line of a paste-all report: a label and last-4 hint, never the key. */
-export interface PasteLine {
-  line: number
-  label: string
-  kind?: SecretKind
-  status: 'stored' | 'failed' | 'unrecognized'
-  reason?: string
-  last4?: string
-}
-
 const call = async <T,>(name: string, data: unknown): Promise<T> => (await httpsCallable<unknown, T>(functions, name)(data)).data
 
 export function useSecrets(uid: string | undefined) {
@@ -52,16 +42,6 @@ export function useSecrets(uid: string | undefined) {
     )
   }, [uid])
 
-  /** Verifies against the provider and stores server-side. Resolves to an error message, or null on success. */
-  const addSecret = useCallback(async (kind: SecretKind, value: string, label?: string): Promise<string | null> => {
-    try {
-      await call('storeSecret', { kind, value, ...(label ? { label } : {}) })
-      return null
-    } catch (err) {
-      return (err as { message?: string }).message ?? 'verification failed'
-    }
-  }, [])
-
   /** Remove one key, or every key of the kind when no id is given. */
   const removeSecret = useCallback(async (kind: SecretKind, id?: string) => {
     await call('removeSecret', { kind, ...(id ? { id } : {}) })
@@ -71,18 +51,9 @@ export function useSecrets(uid: string | undefined) {
     await call('setDefaultSecret', { kind, id })
   }, [])
 
-  /** Paste-all: parsed, verified and stored server-side; the report has labels and last-4 only. */
-  const pasteSecrets = useCallback(async (text: string): Promise<{ report: PasteLine[] } | { error: string }> => {
-    try {
-      return await call<{ report: PasteLine[] }>('pasteSecrets', { text })
-    } catch (err) {
-      return { error: (err as { message?: string }).message ?? 'could not read the paste' }
-    }
-  }, [])
-
   const setSubscriptions = useCallback(async (next: Subscriptions) => {
     await call('setSubscriptions', { subscriptions: next })
   }, [])
 
-  return { held, subscriptions, addSecret, removeSecret, setDefaultSecret, pasteSecrets, setSubscriptions }
+  return { held, subscriptions, removeSecret, setDefaultSecret, setSubscriptions }
 }

@@ -4,7 +4,7 @@ Ask several AIs at once, let them grade each other blind, and get one answer wri
 
 Try it: [bloomwinnow.com](https://bloomwinnow.com). It answers with free models, without an account.
 
-1. **Bloom.** Your prompt goes to every seat of a council you pick: free models, models on your own OpenRouter or provider key, or
+1. **Bloom.** Your prompt goes to every seat of a council you pick: free models, models on your own OpenRouter account or provider keys, or
    whole agents (Hermes, Codex, OpenCode, Goose and others) running on free models.
 2. **Winnow.** Every seat grades all the answers without knowing whose they are, its own included, which is then not counted. Majority
    judgment ranks them, so one odd grade can't decide.
@@ -22,6 +22,9 @@ maker uses for other projects, and the tests. Comments that say § point to a de
 
 The code can also ask the AI programs and websites you are signed in to on a computer of your own, through a separate program,
 [onebrowser](https://github.com/wecankeepit/onebrowser), that you pair in the settings. Until a machine is paired, that part does nothing.
+
+Your provider keys live in onebrowser too, not here: it hands this app a locked copy of each key you choose to share, opened only for a call.
+The one account you connect here directly is OpenRouter. Without onebrowser you have the free models and OpenRouter.
 
 Other websites can offer their visitors the same: a small window, `/ask-for.html`, asks the visitor's own computer and hands the answer back
 to the site. The visitor signs in and says yes in that window, so the site never sees the account. The prompt box at the foot of this page
@@ -78,6 +81,10 @@ Storage, Functions, Hosting, and sign-in with Google and Anonymous turned on.
 
 4. The list of models is made once a day. To have it at once, run the `refreshCatalog` job in Google Cloud Scheduler.
 5. For the agents: `npm run harnesses:publish`, then `sh hermes/deploy.sh` and `sh runner/deploy.sh`.
+
+To use provider keys you keep in onebrowser, make the lock once, before you pair a machine: `node scripts/seal-keygen.mjs`, then
+`npm run secrets -- SEAL_PRIVATE_KEY` and deploy the functions. It writes the private half to `.env` and never shows it; the public half goes
+in `functions/src/seal-public.json`, which you commit.
 
 A visitor gets 5 runs a day, a signed-in one 40, and one with an OpenRouter key of their own as many as they like (`functions/src/quota.ts`).
 

@@ -13,7 +13,7 @@ import type { ChatParams } from './openrouter.js'
 import { PROVIDERS, authHeaders, endpointUrl, findProvider, type ProviderDef } from './providers.js'
 import type { WireMessage } from './outputs.js'
 import { findSecret } from './secrets.js'
-import { PAYMENTS_PROFILE, capRefusal, paygFor, type OwnSpend, type PaygEntry } from './payg.js'
+import { PAYMENTS_PROFILE, capRefusal, keyMissing, paygFor, twoKeys, type OwnSpend, type PaygEntry } from './payg.js'
 
 /** A run.ts RootDef for a direct chat seat. */
 export interface ProviderRootDef {
@@ -68,16 +68,33 @@ export async function missingProviderKey(
     const p = providerOfRoot(r)
     if (!p || seen.has(p.kind)) continue
     seen.add(p.kind)
-    const e = on && !turn.anonymous && turn.uid ? paygFor(payg, p.id) : undefined
-    if (e) {
-      const cap = capRefusal(e, undefined, await own?.(e))
-      if (cap) return `the ${p.name} seat runs on your key from onebrowser: ${cap}`
-      continue
-    }
-    const k = await keyForTurn(read, turn, p.kind, labelOf(p))
-    if (!k.ok) return `the ${p.name} seat runs on your own key: ${k.message}`
+    const why = await missingOwnKey(read, turn, p.kind, labelOf(p), payg, on, own)
+    if (why) return `the ${p.name} seat runs on your ${why.capped ? 'key from onebrowser' : 'own key'}: ${why.message}`
   }
   return undefined
+}
+
+/**
+ * Why a seat on the account's own key of one kind cannot start: its onebrowser entry is at a cap (`capped`), or there is neither an entry nor a stored key.
+ * undefined: it can. A sealed entry comes before a stored key, as at call time (paidkey.ts paidKeyForCall), so a cap is never got round.
+ */
+export async function missingOwnKey(
+  read: ReadSecrets,
+  turn: { uid: string; anonymous: boolean },
+  kind: string,
+  label: string,
+  payg?: readonly PaygEntry[],
+  on: boolean = PAYMENTS_PROFILE,
+  own?: (e: PaygEntry) => Promise<OwnSpend | undefined>,
+): Promise<{ message: string; capped?: true } | undefined> {
+  const mine = on && !turn.anonymous && turn.uid ? payg : undefined
+  const e = paygFor(mine, kind)
+  if (e) {
+    const cap = capRefusal(e, undefined, await own?.(e))
+    return cap ? { message: cap, capped: true } : undefined
+  }
+  const k = await keyForTurn(read, turn, kind, label)
+  return k.ok ? undefined : { message: twoKeys(mine, kind, label) ?? k.message }
 }
 
 /** One seat's key, scoped to the turn's account; '' when missing (the call then fails). */
@@ -106,7 +123,7 @@ export async function streamProvider(c: ProviderCall): Promise<ChatResult> {
   const p = providerOfRoot(c.root)
   const url = p && endpointUrl(p, 'chat')
   if (!p || !url) return { ok: false, text: '', error: `no chat endpoint for ${c.root}`, tries: 0 }
-  if (!c.key) return { ok: false, text: '', error: `add your ${labelOf(p)}`, tries: 0 }
+  if (!c.key) return { ok: false, text: '', error: keyMissing(p.kind, labelOf(p)), tries: 0 }
   return streamOpenAI({
     url,
     headers: authHeaders(p, c.key, 'chat', c.session),

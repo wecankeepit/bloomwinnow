@@ -24,6 +24,10 @@ service cloud.firestore {
     match /makeJobs/{id} {
       allow read, write: if false;
     }
+    // §15.26 a text read aloud: its job record (the text while it is open, the voice, the cost, the file's path): Functions only.
+    match /speakJobs/{id} {
+      allow read, write: if false;
+    }
     match /makeMonths/{id} {
       allow read, write: if false;
     }

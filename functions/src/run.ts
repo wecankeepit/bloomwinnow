@@ -16,8 +16,8 @@ import { defaultValue, keyForTurn, withDefaultValue } from './keyring.js'
 import { logger } from 'firebase-functions'
 import { defineSecret } from 'firebase-functions/params'
 import { API_RAW, cleanRaw, rawProblem, respondOf } from './raw.js'
-import { PROVIDER_ROOTS, missingProviderKey, providerBody, providerEndpoint, providerKey, providerLabel, providerOfRoot, streamProvider } from './providerchat.js'
-import { PAYMENTS_PROFILE } from './payg.js'
+import { PROVIDER_ROOTS, missingOwnKey, missingProviderKey, providerBody, providerEndpoint, providerKey, providerLabel, providerOfRoot, streamProvider } from './providerchat.js'
+import { PAYMENTS_PROFILE, keyMissing, type PaygEntry } from './payg.js'
 import { fellBackLine, paidKeyForCall, paymentRecord, readOwnSpend, recordSpend, sealSecrets, sealSecretValue, type PaidKey } from './paidkey.js'
 import { readProfile } from './sealed.js'
 import { AGENT_ENDPOINT, AGENT_FILE_ROOTS, AGENT_ROOTS, agentBody, agentNeeds, prepareAgentKey, runAgent } from './agentapi.js'
@@ -253,6 +253,8 @@ const isAgent = (p: Peer) => viaOf(p) === 'hermes' || viaOf(p) === 'runner'
 /** How a provider's key is named in messages ("OpenAI key"), as the secrets registry labels it. */
 const keyLabel = (p: { kind: string; name: string }) => findSecret(p.kind)?.label ?? `${p.name} key`
 const FAL_LABEL = findSecret('fal')?.label ?? 'fal.ai key'
+/** §15.4 why a turn an API key started takes no fal seat. */
+export const FAL_BY_KEY = 'a fal seat is not available through the API: it costs money that no monthly limit here counts. Ask for a video with `maker` (§15.25) or a voice (§15.26)'
 /** A runner seat on the user's own key (§12.4): its route is the provider's host, or '<host>@api'. */
 const runnerProvider = (p: Peer) => (viaOf(p) === 'runner' ? providerForRoute(p.route) : undefined)
 /**
@@ -538,7 +540,7 @@ async function requireFree(models: string[]) {
   if (paid.length)
     throw new HttpsError(
       'failed-precondition',
-      `${paid.join(', ')} ${paid.length === 1 ? 'is' : 'are'} not free. Add your own OpenRouter key to run paid models.`,
+      `${paid.join(', ')} ${paid.length === 1 ? 'is' : 'are'} not free. Connect OpenRouter to run paid models.`,
     )
 }
 
@@ -706,6 +708,10 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
       delete p.judge
       p.judgeDropped = true
     }
+  if (api) {
+    const paid = [...council.peers, council.secretary, ...council.peers.map(surrogateOf)].find((p) => p?.model && viaOf(p) === 'media')
+    if (paid) throw new HttpsError('failed-precondition', `peer ${paid.id}: ${FAL_BY_KEY}`)
+  }
   const defaultOff = council.peers.find((p) => isHarnessDefault(p.model) && !siteOfRoot(p.root))
   if (defaultOff) throw new HttpsError('invalid-argument', `peer ${defaultOff.id}: model "default" (the harness's own default) is taken only on a bridge seat`)
   const attachments = (Array.isArray(data.attachments) ? data.attachments : []).slice(0, 100).map((a) => {
@@ -824,7 +830,7 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
   const all = [...council.peers, ...(council.secretary.model ? [council.secretary] : []), ...judgeSeats]
   if (!hasKey) {
     const needs = all.find((p) => ROOTS[p.root!]!.needsUserKey && viaOf(p) !== 'agent' && viaOf(p) !== 'provider' && viaOf(p) !== 'media' && viaOf(p) !== 'bridge')
-    if (needs) throw new HttpsError('failed-precondition', `peer ${needs.id} runs on your own OpenRouter key; add one first`)
+    if (needs) throw new HttpsError('failed-precondition', `peer ${needs.id} runs on your own OpenRouter key; connect it first`)
   }
   const agents = agentNeeds(all.map((p) => p.root), data.region === 'eea' ? 'eea' : undefined)
   if (agents.refused) throw new HttpsError('failed-precondition', agents.refused)
@@ -836,25 +842,29 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
       throw new HttpsError('failed-precondition', `peer ${p.id}: ${ROOTS[p.root!]!.harness} runs only on your own ${only.providers ? `${only.providers.join(' or ')} key` : 'provider key (its free route is another root)'}`)
   }
   // Agent-api seats need this account's own key (§12.1).
-  const held = agents.userKinds.length && !anonymous ? (await getFirestore().doc(`users/${uid}/private/secrets`).get()).data() ?? {} : {}
-  const lacking = agents.userKinds.find((k) => anonymous || !defaultValue(held[k]))
-  if (lacking) throw new HttpsError('failed-precondition', `an agent seat runs on your own ${lacking} key; add one first`)
-  // Runner seats on a provider route: the same resolver as direct seats (keyForTurn, §12.1).
+  // §16 B2: while PAYMENTS_PROFILE is on, an entry of the onebrowser profile holds a kind too, for every seat on the account's own key (payg.ts paygFor).
+  const ownKeySeats = agents.userKinds.length > 0 || all.some((p) => viaOf(p) === 'provider' || viaOf(p) === 'media' || !!runnerProvider(p))
+  const payg = PAYMENTS_PROFILE && !anonymous && ownKeySeats ? (await readProfile(getFirestore(), uid))?.payg : undefined
+  const ownSpend = (e: PaygEntry) => readOwnSpend(getFirestore(), uid, e)
+  const lackingKey = (kind: string, label: string) => missingOwnKey(readSecrets, { uid, anonymous }, kind, label, payg, undefined, ownSpend)
+  for (const kind of agents.userKinds) {
+    const k = await lackingKey(kind, findSecret(kind)?.label ?? `${kind} key`)
+    if (k) throw new HttpsError('failed-precondition', `an agent seat runs on your own ${kind} key: ${k.message}`)
+  }
+  // Runner seats on a provider route: the same resolver as direct seats (§12.1).
   for (const p of all) {
     const prov = runnerProvider(p)
     if (!prov) continue
-    const k = await keyForTurn(readSecrets, { uid, anonymous }, prov.kind, keyLabel(prov))
-    if (!k.ok) throw new HttpsError('failed-precondition', `peer ${p.id} (${ROOTS[p.root!]!.harness} on ${prov.host}): ${k.message}`)
+    const k = await lackingKey(prov.kind, keyLabel(prov))
+    if (k) throw new HttpsError('failed-precondition', `peer ${p.id} (${ROOTS[p.root!]!.harness} on ${prov.host}): ${k.message}`)
   }
   // fal media seats (§13.6): the turn owner's own fal key, never another payer's.
   if (all.some((p) => viaOf(p) === 'media')) {
-    const k = await keyForTurn(readSecrets, { uid, anonymous }, 'fal', FAL_LABEL)
-    if (!k.ok) throw new HttpsError('failed-precondition', `a fal media seat runs on your own key: ${k.message}`)
+    const k = await lackingKey('fal', FAL_LABEL)
+    if (k) throw new HttpsError('failed-precondition', `a fal media seat runs on your own key: ${k.message}`)
   }
   // Direct chat seats (§12.3): each needs the turn owner's own key for its provider (§12.1 scoping).
-  // §16 B2: while PAYMENTS_PROFILE is on, an offered entry of the onebrowser profile holds a provider too (payg.ts).
-  const payg = PAYMENTS_PROFILE && !anonymous && all.some((p) => viaOf(p) === 'provider') ? (await readProfile(getFirestore(), uid))?.payg : undefined
-  const providerMissing = await missingProviderKey(readSecrets, { uid, anonymous }, all.map((p) => p.root), payg, undefined, (e) => readOwnSpend(getFirestore(), uid, e))
+  const providerMissing = await missingProviderKey(readSecrets, { uid, anonymous }, all.map((p) => p.root), payg, undefined, ownSpend)
   if (providerMissing) throw new HttpsError('failed-precondition', providerMissing)
   await requireFree(onOurKeys(all, hasKey).map((p) => p.model!))
   await requireChatFree(all.filter((p) => viaOf(p) === 'cascade').map((p) => p.model!))
@@ -1835,7 +1845,7 @@ export class Run {
   }
 
   /** §16 B4: one spend row per call made with a sealed key (paidkey.ts recordSpend); the result passes through. */
-  private async spend(paid: PaidKey | undefined, o: { to: Peer; step: string }, eref: DocumentReference, n: number, r: ChatResult): Promise<ChatResult> {
+  private async spend<R extends ChatResult>(paid: PaidKey | undefined, o: { to: Peer; step: string }, eref: DocumentReference, n: number, r: R): Promise<R> {
     await recordSpend(this.db, this.uid, paid, { id: `${eref.id}-${n}`, model: o.to.model!, step: o.step, requestId: eref.path, result: r })
     return r
   }
@@ -2813,12 +2823,20 @@ export class Run {
       timer = setTimeout(flush, Math.max(0, STREAM_WRITE_MS - (Date.now() - lastWrite)))
     }
 
-    // §16 B3: a direct chat seat's key opened at call time from onebrowser's sealed copy, for this
-    // call only, while PAYMENTS_PROFILE is on (paidkey.ts); the stored key otherwise, as before.
+    // §16 B3: the key of a seat on the account's own key (a direct chat seat, a runner seat on a provider route, an agent, a fal media seat) opened at call time
+    // from onebrowser's sealed copy, for this call only, while PAYMENTS_PROFILE is on (paidkey.ts); the stored key otherwise, as before. A sign-in
+    // (perplexity-computer) and bloomwinnow's own agent keys are not onebrowser's and are used as they are.
+    const ownKey = provider
+      ? { provider: provider.id, stored: this.providerKeys[o.to.root!], label: providerLabel(provider) }
+      : runnerOwn
+      ? { provider: runnerOwn.id, stored: runnerOwnKey, label: keyLabel(runnerOwn) }
+      : agent && !agent.systemKey && agent.kind !== 'perplexity-computer'
+      ? { provider: agent.kind, stored: this.agentKeys[o.to.root!], label: findSecret(agent.kind)?.label ?? `${agent.kind} key` }
+      : media?.provider === 'fal'
+      ? { provider: 'fal', stored: this.falKey.key, label: FAL_LABEL }
+      : undefined
     const paid: PaidKey | undefined =
-      provider && PAYMENTS_PROFILE
-        ? await paidKeyForCall({ db: this.db, secret: sealSecretValue }, { uid: this.uid, provider: provider.id, stored: this.providerKeys[o.to.root!] || undefined, label: providerLabel(provider) })
-        : undefined
+      ownKey && PAYMENTS_PROFILE ? await paidKeyForCall({ db: this.db, secret: sealSecretValue }, { uid: this.uid, provider: ownKey.provider, stored: ownKey.stored || undefined, label: ownKey.label }) : undefined
     let calls = 0
     const budget = new AbortController()
     const budgetTimer = setTimeout(() => budget.abort(), left)
@@ -2850,7 +2868,7 @@ export class Run {
       schedule()
     }
     const rawResult = media
-      ? await this.mediaCall(o, media, mediaPrompt, promptField, Date.now() + left, common.signal, sink.room().perArtifact, onTrace)
+      ? await this.mediaCall(o, media, mediaPrompt, promptField, Date.now() + left, common.signal, sink.room().perArtifact, onTrace, paid).then((r) => this.spend(paid, o, eref, ++calls, r))
       : provider
       ? paid && !paid.ok
         ? ({ ok: false, text: '', error: `${provider.name}: ${paid.why}`, tries: 0 } as ChatResult)
@@ -2862,12 +2880,14 @@ export class Run {
           () => (reasoningDropped = true),
         )
       : agent
-      ? await runAgent(o.to.root!, { ...common, messages: wire as unknown as ChatMessage[], key: this.agentKeys[o.to.root!] ?? '', onTrace, until: Date.now() + left })
-      : runnerOwn && !runnerOwnKey
+      ? paid && !paid.ok
+        ? ({ ok: false, text: '', error: `${agent.harness}: ${paid.why} (this seat never falls back to another payer)`, tries: 0, trace: [], loops: 1, toolCalls: 0 } as ResponsesResult)
+        : await runAgent(o.to.root!, { ...common, messages: wire as unknown as ChatMessage[], key: paid?.ok ? paid.key : (this.agentKeys[o.to.root!] ?? ''), onTrace, until: Date.now() + left }).then((r) => this.spend(paid, o, eref, ++calls, r))
+      : runnerOwn && !(paid ? paid.ok : runnerOwnKey)
       ? ({
           ok: false,
           text: '',
-          error: `${runnerOwn.name}: ${this.runnerUserKeys[runnerOwn.kind]?.message ?? `add your ${keyLabel(runnerOwn)}`} (this seat never falls back to another payer)`,
+          error: `${runnerOwn.name}: ${(paid && !paid.ok ? paid.why : this.runnerUserKeys[runnerOwn.kind]?.message) ?? keyMissing(runnerOwn.kind, keyLabel(runnerOwn))} (this seat never falls back to another payer)`,
           tries: 0,
           trace: [],
           loops: 1,
@@ -2889,7 +2909,7 @@ export class Run {
           target: runner ? runnerTarget(runner) : HERMES_TARGET,
           ...(runnerRun ? { run: runnerRun } : {}),
           ...((siteWorkspace?.length || uploads.length) ? { workspace: [...(siteWorkspace ?? []), ...uploads] } : {}),
-          ...(runnerOwn ? { provider: runnerOwn.id, userKey: runnerOwnKey } : {}),
+          ...(runnerOwn ? { provider: runnerOwn.id, userKey: paid?.ok ? paid.key : runnerOwnKey } : {}),
           // §13.2: the runner streams the files its agent wrote; each is stored as it completes.
           ...(runner
             ? {
@@ -2904,7 +2924,7 @@ export class Run {
             watch?.see(items)
             schedule()
           },
-        })
+        }).then((r) => this.spend(paid, o, eref, ++calls, r))
         })
       : await this.withoutReasoningOnce(
           !!think.reasoning,
@@ -2991,6 +3011,8 @@ export class Run {
           anonymous: this.anonymous,
           payer: media.payer,
           provider: media.provider,
+          // Which of the account's keys to look with: a fal job is shown only to the account that started it (mediasweep.ts).
+          ...(paid?.ok && paid.from === 'sealed' ? { sealed: true, model: o.to.model!, step: o.step } : {}),
           ...(pending ? { job: pending } : {}),
           ...(costLookup ? { generationId: costLookup } : {}),
           ...(o.job ?? {}),
@@ -3196,14 +3218,16 @@ export class Run {
     signal: AbortSignal,
     maxBytes: number,
     onTrace: (items: TraceItem[], loops: number, toolCalls: number) => void,
+    /** fal: the key for this call, when PAYMENTS_PROFILE is on. */
+    paid?: PaidKey,
   ): Promise<MediaCallResult> {
-    const key = m.provider === 'fal' ? this.falKey.key : m.payer === 'bloomwinnow' ? secretValue(OPENROUTER_KEY) : this.key
+    const key = m.provider === 'fal' ? (paid ? (paid.ok ? paid.key : undefined) : this.falKey.key) : m.payer === 'bloomwinnow' ? secretValue(OPENROUTER_KEY) : this.key
     const items: TraceItem[] = []
     if (!key)
       return {
         ok: false,
         text: '',
-        error: m.provider === 'fal' ? `fal: ${this.falKey.message ?? `add your ${FAL_LABEL}`} (this seat never falls back to another payer)` : 'no OpenRouter key for this media seat',
+        error: m.provider === 'fal' ? `fal: ${(paid && !paid.ok ? paid.why : this.falKey.message) ?? keyMissing('fal', FAL_LABEL)} (this seat never falls back to another payer)` : 'no OpenRouter key for this media seat',
         tries: 0,
         trace: items,
         loops: 1,

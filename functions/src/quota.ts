@@ -30,8 +30,8 @@ export function overQuota(tier: Tier, hermes: boolean, limit: number = LIMITS[ti
       ? `Hosted agent runs (Hermes and the runner harnesses) are limited to ${limit} a day. Sign in with Google for ${LIMITS['signed-in']} a day.`
       : `Hosted agent runs (Hermes and the runner harnesses) are limited to ${limit} a day. Come back tomorrow (UTC).`
   return tier === 'anonymous'
-    ? `You've used today's ${limit} free runs. Sign in with Google for ${LIMITS['signed-in']} a day, or add your own OpenRouter key for unlimited runs.`
-    : `You've used today's ${limit} free runs. Add your own OpenRouter key for unlimited runs, or come back tomorrow (UTC).`
+    ? `You've used today's ${limit} free runs. Sign in with Google for ${LIMITS['signed-in']} a day, or connect OpenRouter for unlimited runs.`
+    : `You've used today's ${limit} free runs. Connect OpenRouter for unlimited runs, or come back tomorrow (UTC).`
 }
 
 /** Count one run, or throw resource-exhausted with a plain message. */

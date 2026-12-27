@@ -341,6 +341,9 @@ export const SECRETS: SecretDef[] = [
   },
 ]
 
+/** How a person adds a kind of key: by the Connect flow where it has one, else in onebrowser, which shares it. */
+export const howToAdd = (kind: unknown): string => (findSecret(kind)?.connect ? 'connect' : 'share from onebrowser')
+
 export const SECRET_KINDS: SecretKind[] = SECRETS.map((s) => s.kind)
 
 export const findSecret = (kind: unknown): SecretDef | undefined => SECRETS.find((s) => s.kind === kind)

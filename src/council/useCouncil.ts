@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { canonicalRootId, findModel, findRoot, plain, routeModels, type ModelEntry, type SecretKind } from './catalog'
+import { canonicalRootId, findModel, findRoot, plain, routeModels, type ModelEntry } from './catalog'
 import { callableOn, categoryOf, refillInCategory } from './media'
 import { reconcileJudges } from './surrogate'
 import { bridgeDefaultModel, bridgeVersion, isBridgeRoot, reconcileBridgeSeat, subscribeBridge, type Thinking } from './bridge'
@@ -115,13 +115,11 @@ export interface CouncilDeps {
   harnesses?: HarnessEntry[]
   /** Secrets the signed-in user holds, live from the server. */
   secrets: Secrets
-  /** Verifies and stores a secret server-side. Resolves to an error message, or null on success. */
-  addSecret: (kind: SecretKind, value: string) => Promise<string | null>
 }
 
 const NO_HARNESSES: HarnessEntry[] = []
 
-export function useCouncil({ catalog, harnesses = NO_HARNESSES, secrets, addSecret, providerVersion = 0 }: CouncilDeps) {
+export function useCouncil({ catalog, harnesses = NO_HARNESSES, secrets, providerVersion = 0 }: CouncilDeps) {
   // The last council in this browser, else the defaults (three @free seats).
   const [stop, setStop] = useState<Stop>(remembered?.stop ?? 1)
   const [grounding, setGrounding] = useState<Grounding>(remembered?.grounding ?? 'off')
@@ -309,7 +307,7 @@ export function useCouncil({ catalog, harnesses = NO_HARNESSES, secrets, addSecr
   return {
     catalog, harnesses,
     stop, setStop: changeStop,
-    secrets, addSecret,
+    secrets,
     grounding, setGrounding,
     thinking, setThinking,
     secretary, secretaryForTurn, peers, evaluations,

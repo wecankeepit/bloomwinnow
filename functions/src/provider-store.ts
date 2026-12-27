@@ -10,7 +10,7 @@ import { keyForTurn } from './keyring.js'
 import { chatModels, fresh, listModelIds, type CatalogLike, type ProviderModel } from './provider-models.js'
 import type { ProviderDef } from './providers.js'
 import { findSecret } from './secrets.js'
-import { PAYMENTS_PROFILE } from './payg.js'
+import { PAYMENTS_PROFILE, keyMissing } from './payg.js'
 import { paidKeyForCall, sealSecretValue } from './paidkey.js'
 
 export async function providerModelsFor(db: Firestore, uid: string, p: ProviderDef, refresh = false): Promise<{ models: ProviderModel[]; cachedAt: number | undefined }> {
@@ -28,7 +28,7 @@ export async function providerModelsFor(db: Firestore, uid: string, p: ProviderD
     if (!paid.ok) throw new HttpsError('failed-precondition', paid.why)
     key = paid.key
   }
-  if (!key) throw new HttpsError('failed-precondition', k.ok ? `add your ${label}` : k.message)
+  if (!key) throw new HttpsError('failed-precondition', k.ok ? keyMissing(p.kind, label) : k.message)
   const listed = await listModelIds(p, key)
   if (!listed.ok) throw new HttpsError('unavailable', listed.message)
   const catalog = ((await db.doc('system/catalog').get()).get('models') as CatalogLike[] | undefined) ?? []

@@ -7,7 +7,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useBridge } from '../hooks/useBridge'
 import { useTheme } from '../hooks/useTheme'
 import { bridgeState } from '../council/bridge-view'
-import { mayAsk, readFromSite, siteLabel, type FailKind, type ToSite } from './protocol'
+import { mayAsk, readFromSite, signInProblem, siteLabel, type FailKind, type ToSite } from './protocol'
 import { useAsk } from './useAsk'
 
 const DEV = import.meta.env.DEV
@@ -28,7 +28,7 @@ export function AskFor() {
 function Frame({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-full max-w-md flex-col gap-4 bg-background p-5 text-sm text-foreground">
-      <div className="text-xs text-muted-foreground">bloomwinnow</div>
+      <div className="text-xs text-muted-foreground">onebrowser, through bloomwinnow</div>
       <h1 className="text-lg font-semibold">{title}</h1>
       {children}
     </main>
@@ -62,6 +62,10 @@ function For({ site }: { site: string }) {
   const bridge = useBridge(user?.uid, isAnonymous)
   const [allowed, setAllowed] = useState(false)
   const [problem, setProblem] = useState<string>()
+  /** The person said that they run onebrowser. */
+  const [signing, setSigning] = useState(false)
+  /** Google's window is open: a second press would only close the first. */
+  const [busy, setBusy] = useState(false)
   const settled = useSettled()
   const name = siteLabel(site)
 
@@ -115,24 +119,49 @@ function For({ site }: { site: string }) {
   )
 
   if (loading) return <Frame title="Connecting…" />
+  const back = (
+    <button type="button" className={signing ? BUTTON : STRONG} disabled={!settled} onClick={() => { tell({ type: 'bw-failed', kind: 'denied', say: 'onebrowser was not used.' }); window.close() }}>
+      Go back to {name}
+    </button>
+  )
+  const without = <p>Without it, {name} answers with free AI, or on an OpenRouter account of yours.</p>
+
+  // Most people who come here have no onebrowser: they learn what it is and meet no sign-in unless they say that they run it.
+  if ((!user || isAnonymous) && !signing)
+    return (
+      <Frame title="This needs onebrowser on your own computer">
+        <WhatItIs name={name} />
+        {without}
+        <div>{back}</div>
+        <p className="border-t border-border pt-4">
+          Is yours connected to bloomwinnow already?{' '}
+          <button type="button" className="underline underline-offset-2" onClick={() => setSigning(true)}>
+            Sign in
+          </button>
+        </p>
+      </Frame>
+    )
   if (!user || isAnonymous)
     return (
-      <Frame title={`Use your own AI subscriptions on ${name}`}>
-        <p>Your questions there can go to the plans you already pay for, such as ChatGPT, Claude or Gemini, through onebrowser on your own computer.</p>
-        <p>{name} doesn’t get your sign-in. It gets the answers.</p>
-        <button type="button" className={STRONG} disabled={!settled} onClick={() => signInWithGoogle().then(() => setProblem(undefined), (e: Error) => setProblem(`The sign-in did not work: ${e.message}`))}>
-          Sign in with Google
-        </button>
+      <Frame title="Sign in to use your onebrowser">
+        <p>bloomwinnow is the site that passes your questions to your onebrowser, so you sign in with the Google account you connected it to. {name} doesn’t get your sign-in. It gets the answers.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={STRONG} disabled={!settled || busy} onClick={() => { setBusy(true); setProblem(undefined); void signInWithGoogle().catch((e: unknown) => setProblem(signInProblem(e))).finally(() => setBusy(false)) }}>
+            {busy ? 'Waiting for Google’s window…' : 'Sign in with Google'}
+          </button>
+          {back}
+        </div>
         {problem && <p role="alert">{problem}</p>}
-        <NoComputer />
       </Frame>
     )
   if (none)
     return (
-      <Frame title="This needs onebrowser on a computer you own">
-        <NoComputer />
-        <p>Until then, {name} answers with free AI.</p>
+      <Frame title="No onebrowser is connected to this account">
+        <WhatItIs name={name} />
+        {without}
+        <div>{back}</div>
         {who}
+        <p className="text-xs text-muted-foreground">If yours is connected to another Google account, sign out here and choose onebrowser on {name} again.</p>
       </Frame>
     )
   if (!allowed)
@@ -180,28 +209,20 @@ function For({ site }: { site: string }) {
   )
 }
 
-/** For somebody who has no onebrowser yet: what it is, and where the open code is. */
-function NoComputer() {
+/** For somebody who has no onebrowser yet: what it is, what it takes, and where the open code is. */
+function WhatItIs({ name }: { name: string }) {
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border p-3">
+    <>
       <p>
-        onebrowser is a program for a computer you own. It asks the AI you already pay for, in your own signed-in browser and programs, so there is no extra
-        cost per question and no key to hand over.
+        onebrowser is free, open-source software for a Mac or Linux computer you own. With it, {name} can ask AI you already pay for, such as Claude or ChatGPT, at no
+        extra cost per question and with no key to hand over.
       </p>
       <p>
-        It is being prepared as open source, for anyone to copy, run and change.{' '}
-        <a href="https://wecankeepit.org" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-          See the projects that are open already
+        <a href="https://github.com/wecankeepit/onebrowser" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+          See onebrowser on GitHub
         </a>
-        .
+        . Connecting it to sites such as {name} isn’t part of its easy setup yet: today that means editing its settings file.
       </p>
-      <p>
-        Already running it?{' '}
-        <a href="/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-          Pair it with your account on bloomwinnow’s keys screen
-        </a>
-        .
-      </p>
-    </div>
+    </>
   )
 }

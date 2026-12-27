@@ -4,7 +4,7 @@ import type { SecretDef, SecretKind } from '../council/catalog'
 import type { HarnessEntry } from '../council/harnesses'
 import { secretGroups, type SecretRowView } from '../council/secrets-view'
 import type { ConnectStatus } from '../hooks/useOpenRouterConnect'
-import type { Held, PasteLine, SubscriptionKind, Subscriptions } from '../hooks/useSecrets'
+import type { Held, SubscriptionKind, Subscriptions } from '../hooks/useSecrets'
 import type { BridgeControl } from '../hooks/useBridge'
 import { BridgeSettings } from './BridgeSettings'
 import { ApiKeysSettings } from './ApiKeysSettings'
@@ -15,11 +15,9 @@ import { ONEBROWSER_LINE, paygRows } from '../council/payments-view'
 export interface SecretsSettingsProps {
   held: Partial<Record<string, Held>>
   harnesses: HarnessEntry[]
-  addSecret: (kind: SecretKind, value: string, label?: string) => Promise<string | null>
   /** Remove one key (id), or every key of the kind. */
   removeSecret: (kind: SecretKind, id?: string) => Promise<void>
   setDefaultSecret?: (kind: SecretKind, id: string) => Promise<void>
-  pasteSecrets?: (text: string) => Promise<{ report: PasteLine[] } | { error: string }>
   subscriptions?: Subscriptions
   setSubscriptions?: (next: Subscriptions) => Promise<void>
   isAnonymous: boolean
@@ -48,15 +46,15 @@ const SUBSCRIPTIONS: { kind: SubscriptionKind; label: string }[] = [
 ]
 
 /**
- * Keys settings: paste-all, then every secret by group (API keys, search, plan keys,
- * sign-ins) with what it costs, what it unlocks and the keys held, then subscription flags.
+ * Keys settings: the keys onebrowser shares, then what can be connected here (OpenRouter, Perplexity) and any key stored
+ * here before pasting was retired, with what each unlocks, then subscription flags.
  * Everything here belongs to the signed-in account and serves only its own turns.
  */
 export function SecretsSettings(props: SecretsSettingsProps) {
   const groups = secretGroups(props.held, props.harnesses)
   return (
     <div data-private data-keep className="flex w-full max-w-2xl flex-col gap-3 text-sm">
-      {props.isAnonymous ? (
+      {props.isAnonymous && (
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           <KeyRound size={14} />
           <span>keys are kept per account:</span>
@@ -64,14 +62,11 @@ export function SecretsSettings(props: SecretsSettingsProps) {
             sign in with Google
           </button>
         </div>
-      ) : (
-        props.pasteSecrets && <PasteAll paste={props.pasteSecrets} />
       )}
-      {props.profile && <PaygFromOnebrowser profile={props.profile} />}
-      {groups.map((g) => (
+      {props.profile ? <PaygFromOnebrowser profile={props.profile} /> : !props.isAnonymous && <KeysLiveInOnebrowser />}
+      {groups.filter((g) => g.rows.length > 0).map((g) => (
         <section key={g.title} className="flex flex-col gap-1">
           <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.title}</h3>
-          {g.rows.length === 0 && <div className="text-xs text-muted-foreground">{g.empty}</div>}
           {g.rows.map((r) => (
             <SecretRow key={r.def.kind} row={r} {...props} />
           ))}
@@ -84,57 +79,16 @@ export function SecretsSettings(props: SecretsSettingsProps) {
   )
 }
 
-/** Paste a whole block of labels and keys; the server parses, verifies and reports per key. */
-function PasteAll({ paste }: { paste: NonNullable<SecretsSettingsProps['pasteSecrets']> }) {
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [report, setReport] = useState<PasteLine[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const submit = async () => {
-    if (busy || !text.trim()) return
-    setBusy(true)
-    setError(null)
-    const r = await paste(text)
-    setBusy(false)
-    if ('error' in r) return setError(r.error)
-    setReport(r.report)
-    // The keys are stored or rejected server-side; nothing stays in the box.
-    setText('')
-  }
+/** For an account with no onebrowser list to show: where a provider's key goes, now that none is pasted here. */
+function KeysLiveInOnebrowser() {
   return (
-    <section className="flex flex-col gap-1">
-      <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Paste all</h3>
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        rows={4}
-        spellCheck={false}
-        autoComplete="off"
-        placeholder={'one or many: "OpenAI sk-…", "Google  Tier3 prepay AIza…  Tier1 prepay AIza…", a SUBSCRIPTIONS line…'}
-        className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-foreground"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => void submit()} disabled={busy || !text.trim()} className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50">
-          {busy ? 'verifying…' : 'verify and store'}
-        </button>
-        <span className="text-xs text-muted-foreground">read and checked on the server; only labels and last-4 come back</span>
-      </div>
-      {error && <div className="text-xs text-red-500">{error}</div>}
-      {report && (
-        <ul className="flex flex-col gap-0.5 text-xs" aria-label="paste report">
-          {report.length === 0 && <li className="text-muted-foreground">nothing found to store</li>}
-          {report.map((r, i) => (
-            <li key={i} className="flex flex-wrap gap-x-2">
-              <span className="w-12 text-muted-foreground">line {r.line}</span>
-              <span className={r.status === 'stored' ? 'text-emerald-600 dark:text-emerald-400' : r.status === 'failed' ? 'text-red-500' : 'text-muted-foreground'}>{r.status}</span>
-              <span className="font-mono">{r.label}</span>
-              {r.last4 && <span className="font-mono text-muted-foreground">{r.last4}</span>}
-              {r.reason && <span className="text-muted-foreground">· {r.reason}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <div className="text-xs text-muted-foreground">
+      Free models need no key, and connecting OpenRouter opens the paid ones. To use another provider's own key or your subscriptions, keep them in{' '}
+      <a href="https://github.com/wecankeepit/onebrowser" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+        onebrowser
+      </a>{' '}
+      on your computer and share them from there.
+    </div>
   )
 }
 
@@ -197,11 +151,10 @@ function SubscriptionFlags({ value, set }: { value: Subscriptions; set: (next: S
   )
 }
 
-function SecretRow({ row, addSecret, removeSecret, setDefaultSecret, isAnonymous, connects }: { row: SecretRowView } & SecretsSettingsProps) {
+function SecretRow({ row, removeSecret, setDefaultSecret, isAnonymous, connects }: { row: SecretRowView } & SecretsSettingsProps) {
   const { def, held, unlocks } = row
   const flow = def.connect ? connects?.[def.connect] : undefined
   const connectStatus = flow?.status
-  const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState(false)
   const named = unlocks.slice(0, SHOWN).map((u) => (u.live ? u.name : `${u.name} (soon)`))
   const more = unlocks.length - named.length
@@ -226,12 +179,7 @@ function SecretRow({ row, addSecret, removeSecret, setDefaultSecret, isAnonymous
                 {held ? 'reconnect' : 'connect'}
               </button>
             )}
-            {def.verify && (
-              <button type="button" onClick={() => setAdding((a) => !a)} className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted">
-                {adding ? 'cancel' : held ? 'add another' : 'paste key'}
-              </button>
-            )}
-            {!def.verify && !flow && <span className="text-xs text-muted-foreground">coming</span>}
+            {!flow && held && <span className="text-xs text-muted-foreground">stored here earlier</span>}
           </span>
         )}
       </div>
@@ -277,55 +225,6 @@ function SecretRow({ row, addSecret, removeSecret, setDefaultSecret, isAnonymous
           {more > 0 && ` +${more} more`}
         </div>
       )}
-      {adding && (
-        <AddKey
-          def={def}
-          onAdd={async (value, label) => {
-            const err = await addSecret(def.kind, value, label)
-            if (!err) setAdding(false)
-            return err
-          }}
-        />
-      )}
-    </div>
-  )
-}
-
-/** One key with an optional label ("Tier3 prepay"), verified server-side before it is kept. */
-function AddKey({ def, onAdd }: { def: SecretDef; onAdd: (value: string, label: string) => Promise<string | null> }) {
-  const [value, setValue] = useState('')
-  const [label, setLabel] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const submit = async () => {
-    if (busy || !value.trim()) return
-    setBusy(true)
-    const err = await onAdd(value.trim(), label.trim())
-    setBusy(false)
-    setError(err)
-    if (!err) setValue('')
-  }
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-      <KeyRound size={14} className="shrink-0 text-muted-foreground" />
-      <input
-        value={label}
-        onChange={(e) => setLabel(e.target.value)}
-        placeholder="label (optional)"
-        className="w-36 rounded-md border border-border bg-background px-2 py-1 outline-none focus:border-foreground"
-      />
-      <input
-        type="password"
-        value={value}
-        onChange={(e) => { setValue(e.target.value); setError(null) }}
-        onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
-        placeholder={`paste your ${def.label}`}
-        className={`min-w-0 flex-1 rounded-md border bg-background px-2 py-1 outline-none focus:border-foreground ${error ? 'border-red-500' : 'border-border'}`}
-      />
-      <button type="button" onClick={() => void submit()} disabled={busy} className="rounded-md border border-border px-2 py-1 hover:bg-muted disabled:opacity-50">
-        {busy ? 'verifying…' : 'verify'}
-      </button>
-      {error && <span className="basis-full text-xs text-red-500">{error}</span>}
     </div>
   )
 }

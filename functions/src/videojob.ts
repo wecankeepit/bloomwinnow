@@ -20,7 +20,7 @@ import { logger } from 'firebase-functions/v2'
 import { onDocumentCreated } from 'firebase-functions/v2/firestore'
 import { HttpsError } from 'firebase-functions/v2/https'
 import { defaultValue } from './keyring.js'
-import { PAYMENTS_PROFILE } from './payg.js'
+import { PAYMENTS_PROFILE, keyMissing } from './payg.js'
 import { paidKeyForCall, paymentRecord, sealSecretOpt, sealSecretValue, spendCollection, spendRow, type PaidKey, type PaidKeyDeps, type PaymentRecord, type SpendRow } from './paidkey.js'
 import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR, VIDEO_SUB, VIDEO_YT, schemaCheck } from './frontdoor.js'
 import { asCatalog, isProgram, laneOfSeat, withModes } from './programseats.js'
@@ -466,7 +466,7 @@ export function keyFromAccount(db: Firestore, payments: boolean = PAYMENTS_PROFI
     const secrets = (await db.doc(`users/${uid}/private/secrets`).get()).data()
     const stored = defaultValue(secrets?.google)
     if (payments) return paidKeyForCall({ db, secret: sealSecretValue, ...more }, { uid, provider: 'google', stored, label: 'Google AI key (a Gemini API key)', accountId: VIDEO_GOOGLE_ACCOUNT, ...(o.estimateUsd !== undefined ? { estimateUsd: o.estimateUsd } : {}), ...(o.purpose ? { purpose: o.purpose } : {}), ...(o.scheme ? { scheme: true } : {}) })
-    return stored ? { ok: true, key: stored, from: 'store' } : { ok: false, why: 'add your Google AI key (a Gemini API key), in the app under keys' }
+    return stored ? { ok: true, key: stored, from: 'store' } : { ok: false, why: keyMissing('google', 'Google AI key (a Gemini API key)') }
   }
 }
 

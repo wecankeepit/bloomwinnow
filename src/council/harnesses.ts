@@ -8,7 +8,7 @@ import { noMachineLine, planNote, BRIDGE_TIME, GRADES_ORDINARY, SECRETARY_NOT_BR
 import { NOT_DRIVABLE, ago, NOT_TAKING, driverLine } from './bridge-view'
 import { RUNNER_KEY_ONLY } from '../../functions/src/runner-wires'
 import { approachesFor, type Approach, type ApproachContext } from './approaches'
-import { BUILT_CONNECTORS, builtRunnable, HARNESSES, providerRootIds, canonicalRootId, findSecret, normalizeRequirement, requirementLabel, findModel, findRoot, harnessLine, type ModelEntry, type SecretKind } from './catalog'
+import { BUILT_CONNECTORS, builtRunnable, HARNESSES, providerRootIds, canonicalRootId, findSecret, howToAdd, normalizeRequirement, requirementLabel, findModel, findRoot, harnessLine, type ModelEntry, type SecretKind } from './catalog'
 import type { Peer, Secrets } from './council'
 
 export type HarnessStatus = 'live' | 'needs-connector' | 'app-only' | 'missing' | 'unverified'
@@ -98,7 +98,7 @@ export interface HarnessRow {
 
 /**
  * Picker sections, in order, as a user with no keys meets them: what runs now for free,
- * what runs with a key (which one, and connect or paste), what is not runnable yet, and
+ * what runs with a key (which one, and how to add it), what is not runnable yet, and
  * what exists only as an app. Within each, §2 order (AA lab, then OpenRouter app).
  */
 export type HarnessGroup = 'free' | 'key' | 'sub' | 'later' | 'app'
@@ -109,7 +109,7 @@ const GROUP_ORDER: HarnessGroup[] = ['free', 'key', 'sub', 'later', 'app']
 function keyNote(needs: string[], missing: string[]): string {
   if (missing.length) {
     const def = findSecret(normalizeRequirement(missing[0]!))
-    const how = def?.connect && def.verify ? 'connect or paste' : def?.connect ? 'connect' : def?.verify ? 'paste' : ''
+    const how = def ? howToAdd(def.kind) : ''
     return [`needs ${secretLabel(missing[0]!)}`, how].filter(Boolean).join(' · ')
   }
   return needs.length ? `with your ${secretLabel(needs[0]!)}` : ''

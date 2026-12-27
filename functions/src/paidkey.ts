@@ -1,5 +1,5 @@
 /**
- * §16 B3 and B4: a direct chat seat's key at call time, and the spend row after a paid call.
+ * §16 B3 and B4: a seat's key at call time (a direct chat seat, a runner seat on a provider route, an agent seat, a fal media seat), and the spend row after a paid call.
  * Everything here runs only while PAYMENTS_PROFILE (payg.ts) is on; while it is off no caller
  * reaches this file and no function declares SEAL_PRIVATE_KEY.
  *
@@ -20,7 +20,7 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { defineSecret } from 'firebase-functions/params'
 import { logger } from 'firebase-functions/v2'
-import { PAYMENTS_PROFILE, SEALED_PROVIDERS, capRefusal, offered, ownSpendOf, paygFor, periodStarts, periodsOf, resolveScheme, unusableWords, type OwnSpend, type PaygEntry, type Profile } from './payg.js'
+import { PAYMENTS_PROFILE, SEALED_PROVIDERS, capRefusal, keyMissing, offered, ownSpendOf, paygFor, periodStarts, periodsOf, resolveScheme, twoKeys, unusableWords, type OwnSpend, type PaygEntry, type Profile } from './payg.js'
 import { SEAL_SECRET, openSealed, readProfile, sealedPath, type SealPublic, type SealedDoc } from './sealed.js'
 
 export const SEAL_PRIVATE_KEY = defineSecret(SEAL_SECRET)
@@ -74,7 +74,7 @@ export interface PaidKeyDeps {
 }
 
 /**
- * The key for one call on a provider. `stored`: the account's own stored default key for that
+ * The key for one call on a provider (`provider`: a SEALED_PROVIDERS id or a LONE_KINDS kind, payg.ts). `stored`: the account's own stored default key for that
  * provider, if it still has one. `purpose: 'list'` (a model list, not a paid call) skips the cap.
  */
 export async function paidKeyForCall(
@@ -101,7 +101,7 @@ async function paidKeyInner(deps: PaidKeyDeps, o: Parameters<typeof paidKeyForCa
   // (no other offered entry, no stored key). An account whose profile offers none goes on its stored key as before.
   const entry = o.accountId && any ? profile?.payg?.find((e) => e.id === o.accountId && e.provider === o.provider && offered(e)) : any
   if (o.accountId && any && !entry) return { ok: false, why: `this call pays only with one ${o.label} shared from onebrowser, and the profile does not offer it now${profile?.payg.find((e) => e.id === o.accountId)?.why === 'not_checked' ? ` (${unusableWords({ why: 'not_checked' })})` : ''}` }
-  if (!entry) return o.stored ? { ok: true, key: o.stored, from: 'store' } : { ok: false, why: `add your ${o.label}, or share one with bloomwinnow in onebrowser` }
+  if (!entry) return o.stored ? { ok: true, key: o.stored, from: 'store' } : { ok: false, why: twoKeys(profile?.payg, o.provider, o.label) ?? keyMissing(o.provider, o.label) }
   if (o.purpose !== 'list') {
     const cap = capRefusal(entry, o.estimateUsd, await readOwnSpend(deps.db, o.uid, entry, deps.now ?? Date.now()))
     if (cap) return { ok: false, why: cap }

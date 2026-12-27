@@ -50,7 +50,7 @@ export default function App() {
   const [pdfPagesById, setPdfPages] = useState<Record<string, number>>({})
   const [focusKey, setFocusKey] = useState(0)
   const { user, isAnonymous, signInWithGoogle, signOut } = useAuth()
-  const { held, subscriptions, addSecret, removeSecret, setDefaultSecret, pasteSecrets, setSubscriptions } = useSecrets(user?.uid)
+  const { held, subscriptions, removeSecret, setDefaultSecret, setSubscriptions } = useSecrets(user?.uid)
   const bridge = useBridge(user?.uid, isAnonymous)
   // §16 B2: the onebrowser payments profile, read only while PAYMENTS_PROFILE is on and a bridge is paired.
   const paired = !!bridge && bridgeState(bridge.pairedHere, bridge.heartbeat, Date.now(), bridge.flag).state !== 'unpaired'
@@ -89,7 +89,6 @@ export default function App() {
       held,
       removeSecret,
       setDefaultSecret,
-      pasteSecrets,
       subscriptions,
       setSubscriptions,
       bridge,
@@ -100,12 +99,12 @@ export default function App() {
         'perplexity-mcp': { connect: () => void connectPX(), status: pxStatus },
       },
     }),
-    [held, removeSecret, setDefaultSecret, pasteSecrets, subscriptions, setSubscriptions, bridge, apiKeys, profile, connectOR, orStatus, connectPX, pxStatus],
+    [held, removeSecret, setDefaultSecret, subscriptions, setSubscriptions, bridge, apiKeys, profile, connectOR, orStatus, connectPX, pxStatus],
   )
   const { catalog } = useCatalog()
   const { harnesses } = useHarnesses()
   const providerVersion = useProviderModelsVersion()
-  const council = useCouncil({ catalog, harnesses, secrets, addSecret, providerVersion })
+  const council = useCouncil({ catalog, harnesses, secrets, providerVersion })
   const grounding = { value: groundingForTurn(council.grounding, secrets), options: groundingOptions(secrets), onChange: council.setGrounding }
   const thinking = { value: council.thinking, onChange: council.setThinking }
   // Seats on a provider route (a direct chat seat, a runner on the user's key) list that provider's models.

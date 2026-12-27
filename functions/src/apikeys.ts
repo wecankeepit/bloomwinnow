@@ -75,6 +75,8 @@ export interface ApiCaller {
   paid?: unknown
   /** §15.25 the key's document says `make: true`: it may make videos (a paid job on the account's own key). Present only when true. */
   make?: true
+  /** §15.26 the key's document says `speak: true`: it may use the voice services (paid calls on the account's own keys). Present only when true. */
+  speak?: true
 }
 
 /** Who a request's key acts as; `unauthenticated` when there is none or it was revoked. */
@@ -113,6 +115,7 @@ function callerOfSnap(snap: FirebaseFirestore.DocumentSnapshot, id: string, uid:
     ...(snap.get('decide') === true ? { decide: true as const } : {}),
     ...(snap.get('paid') !== undefined ? { paid: snap.get('paid') as unknown } : {}),
     ...(snap.get('make') === true ? { make: true as const } : {}),
+    ...(snap.get('speak') === true ? { speak: true as const } : {}),
   }
 }
 

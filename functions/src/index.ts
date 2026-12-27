@@ -4,15 +4,14 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { providerModelsFor } from './provider-store.js'
 import { sealSecretOpt } from './paidkey.js'
 import { providerForKind } from './providers.js'
-import { addKey, heldView, last4, removeKey, setDefault, type KeyRing } from './keyring.js'
-import { SUBSCRIPTION_KINDS, parsePaste, type SubscriptionKind } from './paste.js'
+import { addKey, heldView, removeKey, setDefault, type KeyRing } from './keyring.js'
 import { McpSession, allowedRedirect, exchangeComputerCode, registerClient } from './pplxcomputer.js'
 import { SECRET_KINDS as KINDS, exchangeOpenRouterCode, findSecret, verifySecret, type SecretKind } from './secrets.js'
 
 initializeApp()
 const db = getFirestore()
 
-/** Verify a pasted value against its vendor (secrets.ts), as an HttpsError on failure. */
+/** Verify a value against its vendor (secrets.ts), as an HttpsError on failure. */
 async function verify(kind: SecretKind, value: string): Promise<{ hint: string }> {
   const r = await verifySecret(findSecret(kind)!, value)
   if (!r.ok) throw new HttpsError(r.unimplemented ? 'unimplemented' : 'invalid-argument', r.message)
@@ -28,19 +27,12 @@ function requireAccount(auth: { uid: string; token: { bridge?: unknown; firebase
   return auth.uid
 }
 
-const label = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 80) : '')
-
-export const storeSecret = onCall({ cors: true }, async (request) => {
-  const uid = requireAccount(request.auth)
-  const { kind, value, label: l, makeDefault } = (request.data ?? {}) as { kind?: SecretKind; value?: string; label?: unknown; makeDefault?: unknown }
-  if (!kind || !KINDS.includes(kind)) throw new HttpsError('invalid-argument', 'unknown secret kind')
-  const v = String(value ?? '').trim()
-  if (!v) throw new HttpsError('invalid-argument', 'empty secret')
-
-  const { hint } = await verify(kind, v)
-  await keep(uid, kind, v, hint, label(l), { makeDefault: makeDefault === true })
-  return { ok: true, hint }
-})
+const PASTE_RETIRED = 'bloomwinnow no longer takes pasted keys: keep the key in onebrowser and share it with bloomwinnow there, or connect OpenRouter here. Keys already stored still work'
+const retiredPaste = () => {
+  throw new HttpsError('failed-precondition', PASTE_RETIRED)
+}
+export const storeSecret = onCall({ cors: true }, retiredPaste)
+export const pasteSecrets = onCall({ cors: true }, retiredPaste)
 
 /**
  * Rewrite one kind's ring in a transaction: the values where only Functions read them, the
@@ -77,59 +69,8 @@ export const setDefaultSecret = onCall({ cors: true }, async (request) => {
   return { ok: true }
 })
 
-/** At most this much pasted text, and this many keys, per paste. */
-const PASTE_MAX_CHARS = 20_000
-const PASTE_MAX_KEYS = 60
-
-export interface PasteLine {
-  line: number
-  /** The label as written, never the key. */
-  label: string
-  kind?: SecretKind
-  status: 'stored' | 'failed' | 'unrecognized'
-  reason?: string
-  /** The key's last four characters, for telling keys apart. */
-  last4?: string
-}
-
-/**
- * Paste-all: parse a free-form block of labels and keys (paste.ts) server-side, so keys never
- * sit in client logs; verify each key, store the ones that pass in their kind's ring, set
- * the SUBSCRIPTIONS flags, and report per key: stored, failed (why) or unrecognized. The
- * report carries labels and last-4 hints only.
- */
-export const pasteSecrets = onCall({ cors: true, timeoutSeconds: 120 }, async (request) => {
-  const uid = requireAccount(request.auth)
-  const text = String((request.data ?? {}).text ?? '')
-  if (!text.trim()) throw new HttpsError('invalid-argument', 'nothing pasted')
-  if (text.length > PASTE_MAX_CHARS) throw new HttpsError('invalid-argument', `paste at most ${PASTE_MAX_CHARS.toLocaleString('en-US')} characters`)
-  const parsed = parsePaste(text)
-  if (parsed.keys.length > PASTE_MAX_KEYS) throw new HttpsError('invalid-argument', `paste at most ${PASTE_MAX_KEYS} keys at a time`)
-
-  const report: PasteLine[] = []
-  const checks = await Promise.all(
-    parsed.keys.map(async (k) => {
-      const def = k.kind ? findSecret(k.kind) : undefined
-      if (!def) return { k, ok: false as const, reason: 'no known service for this label or key' }
-      const r = await verifySecret(def, k.value)
-      return r.ok ? { k, ok: true as const, hint: r.hint } : { k, ok: false as const, reason: r.message }
-    }),
-  )
-  // Stored one at a time: keys of the same kind join one ring in order.
-  for (const c of checks) {
-    const base = { line: c.k.line, label: c.k.written, ...(c.k.kind ? { kind: c.k.kind } : {}), last4: last4(c.k.value) }
-    if (!c.ok) {
-      report.push({ ...base, status: c.k.kind ? 'failed' : 'unrecognized', reason: c.reason })
-      continue
-    }
-    await keep(uid, c.k.kind!, c.k.value, c.hint, c.k.label)
-    report.push({ ...base, status: 'stored' })
-  }
-  for (const u of parsed.unrecognized) report.push({ line: u.line, label: u.text, status: 'unrecognized' })
-  const subs = Object.keys(parsed.subscriptions) as SubscriptionKind[]
-  if (subs.length) await db.doc(`users/${uid}`).set({ subscriptions: Object.fromEntries(subs.map((k) => [k, true])), updatedAt: FieldValue.serverTimestamp() }, { merge: true })
-  return { report: report.sort((a, b) => a.line - b.line), subscriptions: subs }
-})
+/** Consumer plans an account may say it holds (users/{uid}.subscriptions); no secrets. */
+const SUBSCRIPTION_KINDS = ['google', 'openai', 'anthropic', 'nous', 'opencode'] as const
 
 /**
  * Subscription flags (users/{uid}.subscriptions): which consumer plans the account holds,
@@ -146,7 +87,7 @@ export const setSubscriptions = onCall({ cors: true }, async (request) => {
 /**
  * "Connect OpenRouter" (OAuth PKCE): the browser sent the user to openrouter.ai/auth with a
  * code challenge and came back with a code; this trades code and verifier for a key
- * server-side, verifies it like a pasted one and stores it the same way. The key never
+ * server-side, verifies it and stores it. The key never
  * reaches the browser.
  */
 export const connectOpenRouter = onCall({ cors: true }, async (request) => {

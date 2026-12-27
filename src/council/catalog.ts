@@ -11,7 +11,7 @@
  * and re-exported here so the two sides cannot drift. That file is pure data plus the
  * verify request builder; nothing in it touches the Functions runtime.
  */
-import { SECRETS, findSecret, normalizeRequirement, type SecretDef, type SecretKind, type SecretType } from '../../functions/src/secrets'
+import { SECRETS, findSecret, howToAdd, normalizeRequirement, type SecretDef, type SecretKind, type SecretType } from '../../functions/src/secrets'
 import { PROVIDERS, findProvider, runnerRouteId, type ProviderDef } from '../../functions/src/providers'
 import { RUNNER_KEY_ONLY, RUNNER_WIRES } from '../../functions/src/runner-wires'
 import { providerModelEntries } from './provider-models'
@@ -19,7 +19,7 @@ import { isMediaModel, type MediaEntry } from './media'
 import { bridgeModelEntries, bridgeRoot, seatMakesFiles } from './bridge'
 import type { ModelEntry as SharedModelEntry } from '../../functions/src/catalog-types'
 import { freeAnywhere, freeSources, modelsFor as sharedModelsFor, openRouterFree, pickable, plain, type ModelFilter as SharedModelFilter } from '../../functions/src/pick'
-export { SECRETS, findSecret, normalizeRequirement, type SecretDef, type SecretKind, type SecretType }
+export { SECRETS, findSecret, howToAdd, normalizeRequirement, type SecretDef, type SecretKind, type SecretType }
 
 export const SECRET_LABEL = Object.fromEntries(SECRETS.map((s) => [s.kind, s.label])) as Record<SecretKind, string>
 

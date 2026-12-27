@@ -181,6 +181,25 @@ export async function resolveSubs(
   return { seat: { ...rest, root: `${first.site}@bridge`, route: first.route, model: first.model, ...(first.effort ? { effort: first.effort } : {}) }, asked }
 }
 
+/**
+ * §17 "The window for a site": the candidates of one seat dealt to a council of up to `seats`. Each seat starts on a plan of its own whose model's
+ * vendor no other seat has, in the saved order; the plans left over are every seat's to fall back to. As many seats as there are such plans.
+ */
+export function dealPlans(candidates: readonly SubCandidate[], seats: number): SubCandidate[][] {
+  const subs = [...new Set(candidates.map((c) => c.sub))]
+  const of = (sub: Sub) => candidates.filter((c) => c.sub === sub)
+  const vendors = new Set<string>()
+  const firsts: Sub[] = []
+  for (const sub of subs) {
+    const v = of(sub)[0]!.vendor
+    if (firsts.length >= seats || (typeof v === 'string' && vendors.has(v))) continue
+    if (typeof v === 'string') vendors.add(v)
+    firsts.push(sub)
+  }
+  const spare = subs.filter((s) => !firsts.includes(s)).flatMap(of)
+  return firsts.map((s) => [...of(s), ...spare])
+}
+
 // ---------------------------------------------------------------- during the turn (run.ts)
 
 /** §15.16 whether a seat falls back across subscriptions (its `asked` carries candidates). */

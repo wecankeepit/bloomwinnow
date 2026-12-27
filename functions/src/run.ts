@@ -24,6 +24,7 @@ import { AGENT_ENDPOINT, AGENT_FILE_ROOTS, AGENT_ROOTS, agentBody, agentNeeds, p
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore'
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { EFFORT_AS_FOUND, REPLY_FLOOR, fitEffort, loweredWhy, pinsFor, ranAt, OTHER_SEAT_WHY, REJECTED_LINE, REJECTED_WHY, THINKING_FIELD, hostWhy, openRouterThinking, providerThinking, samplingRefused, reasoningRejected, thinkingOf, type ProviderReasoning, type ThinkingRecord } from './thinking.js'
+import { blamesHarness, CARRIED_LONE_MS, CARRY_MS, carryPays, carryRoom, carryRoute, CarryWatch, noteHarness, rankHarnesses, readHarnessDays, type HarnessDays } from './carry.js'
 import { ANSWERS_IN_LINE, Cadence, enoughAnswers, enoughGrades, GRADES_IN_LINE, type Batch } from './cadence.js'
 import { rank, type Grade, type GradingMatrix } from './engine/index.js'
 import { COOLDOWN_MS, MIN_ATTEMPT_MS, Pacer, chatRanking, cleanFallback, cooldownAfter, cooldownFor, endsCascade, nextSubstitute, outputFor, planAttempts, slowFailure, takesLength, tryPlan, type PlanOptions } from './cascade.js'
@@ -63,12 +64,12 @@ import {
   type PromptIn,
 } from './prompts.js'
 import { takeRun, tierFor, type Tier } from './quota.js'
-import { providerForRoute } from './providers.js'
+import { type ProviderDef, providerForRoute } from './providers.js'
 import { RUNNER_KEY_ONLY } from './runner-wires.js'
 import { findSecret } from './secrets.js'
 import { getAuth } from 'firebase-admin/auth'
 import { refuseBridge } from './bridge.js'
-import { corsFor, CLIENT_SITES, SITES, addSiteUse, clientSitesOn, isHomeOrigin, siteNamed, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUseOf, withSiteRun } from './clientsites.js'
+import { corsFor, CLIENT_SITES, SITES, addSiteUse, clientSitesOn, isHomeOrigin, siteNamed, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUsedToday, siteUseOf, withSiteRun } from './clientsites.js'
 import { NONE_TOOL, asCatalog, isProgram, laneOfSeat, programBody, programSeatProblem } from './programseats.js'
 import { API_FALLBACK } from './subseats.js'
 import { PLACEMENT, allowanceOf, fallsBack, movedLine, nextCandidate, elsewhereOf, lostAttempt, nodeLostOf, noteAttempt, notServedOf, placementCandidates, sitOn } from './subfallback.js'
@@ -392,6 +393,8 @@ function cleanPeer(raw: unknown, role: Peer['role'], picked?: PickedSeats): Peer
   if (asked && asked !== true) peer.asked = { ...asked }
   // §14.3 links: only `true` is kept (startTurn takes it on bridge seats only, and only with API_LINKS).
   if (role === 'council' && p.links === true) peer.links = true
+  // §17 only `true` is kept, and only on a free seat of an approved site (startTurn).
+  if (role === 'council' && p.carry === true && peer.root === 'free') peer.carry = true
   const fallback = role === 'secretary' ? cleanFallback(p.fallback) : undefined
   if (fallback) peer.fallback = fallback
   return peer
@@ -582,15 +585,18 @@ export async function resolveAutoSeats(raw: unknown, o: { site: boolean; harness
   return { council: { ...(raw as object), peers: peers.map((p) => (p === seat ? { ...rest, ...pairSeat(pairs[0]!) } : p)) }, auto }
 }
 
+/** §17 The window for a site: the most seats a council over the person's own subscriptions has. */
+export const WINDOW_SEATS = 3
+
 export async function startForOrigin(who: { uid: string; anonymous: boolean }, data: Partial<RunTurnRequest>, origin: unknown, { siteKey, ...o }: StartTurnOptions & { siteKey?: unknown } = {}): Promise<RunTurnResult> {
   // §17 "The window for a site": from bloomwinnow's own page for an approved site; the person's own subscriptions, and nothing else.
   if (data.forSite !== undefined) {
     const name = clientSitesOn() && siteOwnAccountOn() && typeof origin === 'string' && isHomeOrigin(origin) ? siteNamed(data.forSite) : undefined
     if (!name) throw new HttpsError('failed-precondition', 'this site may not ask here. Nothing was counted.')
     if (who.anonymous) throw new HttpsError('failed-precondition', `${name}: sign in with Google to use your own subscriptions. Nothing was counted.`)
-    const own = await ownAccountOf(who.uid, data, o)
+    const own = await ownAccountOf(who.uid, data, o, WINDOW_SEATS)
     if (!own || cleanCouncil(own.council, own.picked).peers.some((p) => !own.picked.has(p.id))) {
-      throw new HttpsError('failed-precondition', `${name}: a site can ask only over your own subscriptions (one seat with \`subs: "default"\`). Nothing was counted.`)
+      throw new HttpsError('failed-precondition', `${name}: a site can ask only over your own subscriptions (up to ${WINDOW_SEATS} seats, each with \`subs: "default"\`). Nothing was counted.`)
     }
     return startOwn(name, who, { ...data, council: own.council as RunTurnRequest['council'] }, { ...o, picked: own.picked })
   }
@@ -634,16 +640,20 @@ async function startOwn(site: string, who: { uid: string; anonymous: boolean }, 
  * §17 SITE_OWN_ACCOUNT: what a signed-in person of an approved site brings: when the council carries a
  * seat with `subs`, that seat resolved over their own bridge (§15.16, api.ts resolveOwnSubs: only `subs: 'default'`, at most one such seat). The council as it
  * goes on (the subs seat in place, its `asked` in `picked`). Another seat's own `asked` is never taken from the request (cleanPeer).
+ * `most`: how many such seats; more than one only for the window, whose council holds nothing else (resolveOwnCouncil deals each a plan of its own).
  */
-async function ownAccountOf(uid: string, data: Partial<RunTurnRequest>, o: StartTurnOptions): Promise<{ council: unknown; picked: Map<string, NonNullable<Peer['asked']>> } | undefined> {
+async function ownAccountOf(uid: string, data: Partial<RunTurnRequest>, o: StartTurnOptions, most = 1): Promise<{ council: unknown; picked: Map<string, NonNullable<Peer['asked']>> } | undefined> {
   const peers = Array.isArray((data.council as { peers?: unknown } | undefined)?.peers) ? ((data.council as { peers: unknown[] }).peers) : []
   const subs = peers.filter((p) => !!p && typeof p === 'object' && 'subs' in (p as object))
   if (!subs.length) return undefined
-  if (subs.length > 1) throw new HttpsError('invalid-argument', 'a council takes at most one seat over your subscriptions (subs). Nothing was counted.')
-  if ((subs[0] as { subs?: unknown }).subs !== 'default') throw new HttpsError('invalid-argument', `a seat over your subscriptions on a site is \`subs: "default"\`, your saved order. Nothing was counted.`)
+  if (subs.length > most) throw new HttpsError('invalid-argument', `a council takes at most ${most === 1 ? 'one seat' : `${most} seats`} over your subscriptions (subs). Nothing was counted.`)
+  if (subs.some((p) => (p as { subs?: unknown }).subs !== 'default')) throw new HttpsError('invalid-argument', `a seat over your subscriptions on a site is \`subs: "default"\`, your saved order. Nothing was counted.`)
   if (!API_FALLBACK) throw new HttpsError('failed-precondition', 'seats over your subscriptions are not switched on. Nothing was counted.')
-  const { resolveOwnSubs } = await import('./api.js')
-  return resolveOwnSubs(getFirestore(), uid, data.council, { later: typeof data.cid === 'string' && data.cid !== '', programsOn: o.programSeats, promptChars: typeof data.prompt === 'string' ? data.prompt.length : 0, ...(siteOwnToolsOn() && Array.isArray(data.attachments) && data.attachments.length ? { attached: attachedFacts(data.attachments) } : {}) })
+  const { resolveOwnSubs, resolveOwnCouncil } = await import('./api.js')
+  const db = getFirestore()
+  const council = data.council as unknown as { peers: Array<Record<string, unknown>> }
+  const opts = { later: typeof data.cid === 'string' && data.cid !== '', programsOn: o.programSeats, promptChars: typeof data.prompt === 'string' ? data.prompt.length : 0, ...(siteOwnToolsOn() && Array.isArray(data.attachments) && data.attachments.length ? { attached: attachedFacts(data.attachments) } : {}) }
+  return subs.length > 1 && subs.length === peers.length ? resolveOwnCouncil(db, uid, council, opts) : resolveOwnSubs(db, uid, council, opts)
 }
 
 /**
@@ -700,6 +710,7 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
   if (prompt.length > MAX_PROMPT) throw new HttpsError('invalid-argument', `prompt is over ${MAX_PROMPT} characters`)
   const council = cleanCouncil(data.council, picked)
   for (const p of council.peers) {
+    if (!o.site || !siteHarnessesOn()) delete p.carry
     const a = o.autoSeats?.get(p.id)
     if (a) p.auto = JSON.parse(JSON.stringify(a)) as AutoRecord
   }
@@ -1252,6 +1263,8 @@ interface CallOpts {
   autoStartMs?: number
   /** §17 an auto seat's pair on trial: whether another pair can still be started in time (a pair is left and AUTO_MIN_LEFT_MS of the step would remain); read by the watch that leaves a pair whose model keeps failing. */
   autoCanMove?: () => boolean
+  /** §17 a carried free seat: the catalog entry its harness runs, and the key when that is not OpenRouter's (bloomwinnow's own, for a free tier). */
+  carry?: { entry: string; provider?: ProviderDef; key?: string }
   /** Called with the parts about to be replaced, before the retry is sent (grade marks those cells partial). */
   onStripped?: (parts: Array<{ eventId: string; id: string; label: string }>) => void
 }
@@ -1542,14 +1555,14 @@ export class Run {
   }
 
   /**
-   * §15.16 the candidate a seat moves to after `site`. §15.19 on a front-door ask (`api.ask.distinct`)
+   * §15.16 the candidate a seat moves to after `site`. §15.19 on a front-door ask (`api.ask.distinct`) and §17 on a site's turn
    * never one whose plan or vendor another seat of the turn sits on now (§9.1; closes §15.18's open item):
    * such a candidate is passed over, noted as `passed` for `group_provider`. A later leg follows its
    * recorded chain first (a try already recorded or awaiting is the one taken), so a replay never sends a
    * try the first leg did not.
    */
   private async nextFree(seat: Peer, site: string, base: string | undefined): Promise<{ at: number; next: SubCandidate } | undefined> {
-    if (!this.turn.api?.ask?.distinct) return nextCandidate(seat, site)
+    if (!this.turn.api?.ask?.distinct && !this.turn.site) return nextCandidate(seat, site)
     const all = seat.asked?.candidates ?? []
     const from = all.findIndex((c) => c.site === site)
     if (from < 0) return undefined
@@ -1689,7 +1702,7 @@ export class Run {
       this.hermesKey = HERMES_API_KEY.value()
       if (!this.hermesKey) throw new Error('no Hermes key is configured')
     }
-    if (all.some((p) => viaOf(p) === 'runner')) {
+    if (all.some((p) => viaOf(p) === 'runner' || p.carry)) {
       this.runnerKey = RUNNER_API_KEY.value()
       if (!this.runnerKey) throw new Error('no runner key is configured')
     }
@@ -2253,9 +2266,9 @@ export class Run {
     return step === 'grade' ? this.gradesIn.signal : step === 'respond' ? this.answersIn.signal : undefined
   }
 
-  /** What ends a call of this step early: the turn's own stop, and enough being in. */
-  private cancelOf(step: EventStep): AbortSignal {
-    const enough = this.enoughFor(step)
+  /** What ends a call of this step early: the turn's own stop, and enough being in (`atWork`: not that; a carried seat's harness has its own limit). */
+  private cancelOf(step: EventStep, atWork = false): AbortSignal {
+    const enough = atWork ? undefined : this.enoughFor(step)
     return enough ? AbortSignal.any([this.ctrl.signal, enough]) : this.ctrl.signal
   }
 
@@ -2271,6 +2284,10 @@ export class Run {
    */
   private async cascadeCall(o: CallOpts): Promise<Called> {
     const seat = o.to
+    if (seat.carry && o.step === 'respond' && !SURROGATES.has(seat)) {
+      const got = await this.carried(o)
+      if (got && (got.result.ok || this.stopReason || this.parking || this.tooLate(o.step))) return got
+    }
     let last: Called = { eid: '', result: { ok: false, text: '', error: 'no free source is available for this model now', tries: 0 } }
     // The gate never waits on its cascade past GATE_WINDOW_MS; then it fails open.
     const until = o.until ?? (o.step === 'gate' ? Date.now() + GATE_WINDOW_MS : undefined)
@@ -2318,6 +2335,42 @@ export class Run {
       const skippedWhy = skipped.length ? `; skipped ${[...new Set(skipped)].join(', ')}: ${GOOGLE_SKIP_WHY}` : ''
       const why = plan.length ? `every source failed for ${target} (last: ${last.result.error ?? 'empty reply'})${skippedWhy}` : skipped.length ? `${target} is Google-served${skippedWhy}` : `no free source available now for ${target}`
       if (!(await this.substitute(seat, why, fits, needs, target))) return last
+    }
+  }
+
+  /** §17 what the day's top harness is read from, once a leg. */
+  private harnessDays: Promise<HarnessDays> | undefined
+
+  /**
+   * §17 a free seat's respond inside the day's top free harness, on the seat's own model (carry.ts). Undefined when nothing was sent: no harness reaches the model for free,
+   * or the site's day has no room left. A call that gave no answer is returned as it ended, and the plain cascade answers in its place.
+   */
+  private async carried(o: CallOpts): Promise<Called | undefined> {
+    const seat = o.to
+    const site = this.turn.site ? SITES[this.turn.site] : undefined
+    if (!site?.maxRunnerSeconds || !siteHarnessesOn() || sentKinds(o.messages, this.resolver).size) return undefined
+    try {
+      const entry = findEntry(this.catalog, seat.model!)
+      const to = carryRoute(entry, { google: !!this.keys.google, eea: this.turn.region === 'eea' })
+      if (!to || !carryRoom(await siteUsedToday(this.db, this.turn.site!), site)) return undefined
+      this.harnessDays ??= readHarnessDays(this.db)
+      const harness = rankHarnesses(await this.harnessDays, to.wires)[0]
+      if (!harness) return undefined
+      const t0 = Date.now()
+      const got = await this.callInner({
+        ...o,
+        to: { id: seat.id, role: seat.role, color: seat.color, root: `${harness}@bloomwinnow`, route: to.route, model: to.model },
+        until: t0 + CARRY_MS,
+        carry: { entry: entry!.id, ...carryPays(to.route, this.keys.google) },
+      })
+      const answered = got.result.ok && !!finalAnswer(got.result.text)
+      const error = got.result.error ?? ''
+      if (!this.stopReason && !this.parking && !this.tooLate(o.step) && (answered || blamesHarness(error))) void noteHarness(this.db, harness, answered, Date.now() - t0).catch(() => {})
+      logger.info('carried seat', { cid: this.cid, tid: this.tid, seat: seat.id, harness, model: to.model, answered, secs: Math.round((Date.now() - t0) / 1000), ...(answered ? {} : { error: error.slice(0, 200) }) })
+      return answered ? got : { ...got, result: { ...got.result, ok: false } }
+    } catch (e) {
+      logger.warn('carried seat: the plain model answers', { cid: this.cid, tid: this.tid, seat: seat.id, error: (e as Error).message })
+      return undefined
     }
   }
 
@@ -2548,8 +2601,8 @@ export class Run {
     const placed: PlacedFile[] = runner ? placedFilesOf(this.turn.attachments, this.tid) : []
     const attachNotes: string[] = []
     // A runner seat on the user's own key: the provider and that account's key (§12.4).
-    const runnerOwn = runner ? runnerProvider(o.to) : undefined
-    const runnerOwnKey = runnerOwn ? this.runnerUserKeys[runnerOwn.kind]?.key : undefined
+    const runnerOwn = o.carry ? o.carry.provider : runner ? runnerProvider(o.to) : undefined
+    const runnerOwnKey = o.carry ? o.carry.key : runnerOwn ? this.runnerUserKeys[runnerOwn.kind]?.key : undefined
     // A vendor-hosted agent-api run (agentapi.ts).
     const agent = !route && viaOf(o.to) === 'agent' ? AGENT_ROOTS[o.to.root!] : undefined
     const provider = !route && viaOf(o.to) === 'provider' ? providerOfRoot(o.to.root) : undefined
@@ -2626,7 +2679,7 @@ export class Run {
       step: o.step,
       from: route?.label ? { ...o.from, label: route.label } : o.from,
       to: eventTo(o.to, route, hermes),
-      keyOwner: media ? media.payer : runnerOwn ? 'user' : hermes || route || agent?.systemKey ? 'bloomwinnow' : agent || provider ? 'user' : this.keyOwner,
+      keyOwner: media ? media.payer : runnerOwn && !o.carry ? 'user' : hermes || route || agent?.systemKey ? 'bloomwinnow' : agent || provider ? 'user' : this.keyOwner,
       sentAt: Timestamp.now(),
       status: 'pending',
       request: { messages: o.messages, params, ...(o.blind ? { blind: { labels: o.blind } } : {}), ...(o.stripped ? { stripped: o.stripped } : {}) },
@@ -2634,6 +2687,7 @@ export class Run {
       attempt: route?.attempt ?? o.attempt ?? 1,
       ...(this.turn.expireAt ? { expireAt: this.turn.expireAt } : {}),
     }
+    if (o.carry) ev.to.entry = o.carry.entry
     if (!route && !provider && !agent && !hermes && audit !== wire) {
       // OpenRouter with artifacts: the exact body, artifact bytes as references.
       ev.request.raw = JSON.stringify({ model: o.to.model!, messages: audit, stream: true, usage: { include: true }, ...o.params })
@@ -2826,7 +2880,9 @@ export class Run {
     // §16 B3: the key of a seat on the account's own key (a direct chat seat, a runner seat on a provider route, an agent, a fal media seat) opened at call time
     // from onebrowser's sealed copy, for this call only, while PAYMENTS_PROFILE is on (paidkey.ts); the stored key otherwise, as before. A sign-in
     // (perplexity-computer) and bloomwinnow's own agent keys are not onebrowser's and are used as they are.
-    const ownKey = provider
+    const ownKey = o.carry
+      ? undefined
+      : provider
       ? { provider: provider.id, stored: this.providerKeys[o.to.root!], label: providerLabel(provider) }
       : runnerOwn
       ? { provider: runnerOwn.id, stored: runnerOwnKey, label: keyLabel(runnerOwn) }
@@ -2843,7 +2899,7 @@ export class Run {
     // §17 an auto seat's pair on trial: cancelled (the runner stops its CLI when the stream closes) when no model call or agent progress shows within the start deadline,
     // or the proxy reports every free model failing before any progress; the call then ends as a failure whose words say which (autoseat.ts).
     const walk = new AbortController()
-    const watch = runner && o.autoStartMs ? new StartWatch({ startMs: o.autoStartMs, wakeMs: AUTO_WAKE_MS, ...(o.autoCanMove ? { failing: { canMove: o.autoCanMove } } : {}), fire: () => walk.abort() }) : undefined
+    const watch = runner && o.carry ? new CarryWatch({ fire: () => walk.abort() }) : runner && o.autoStartMs ? new StartWatch({ startMs: o.autoStartMs, wakeMs: AUTO_WAKE_MS, ...(o.autoCanMove ? { failing: { canMove: o.autoCanMove } } : {}), fire: () => walk.abort() }) : undefined
     // Free calls (not Hermes, whose runs keep their own budgets) give up on a silent host.
     const free = !hermes && (!!route || ROOTS[o.to.root ?? '']?.mode === 'free')
     const timeouts = free ? { firstByteMs: Math.min(FIRST_BYTE_MS[o.step], route?.firstByteMs ?? Infinity, left), idleMs: IDLE_MS, firstTextMs: Math.min(FIRST_TEXT_MS[o.step], left) } : {}
@@ -2853,7 +2909,7 @@ export class Run {
       model: o.to.model!,
       messages: wire,
       params: o.params,
-      signal: AbortSignal.any([this.cancelOf(o.step), budget.signal, walk.signal]),
+      signal: AbortSignal.any([this.cancelOf(o.step, !!o.carry), budget.signal, walk.signal]),
       onOpen: () => {
         if (!opened) write({ status: 'streaming' })
         opened = true
@@ -2918,7 +2974,7 @@ export class Run {
                   sink.add({ name: f.name, source: { how: 'workspace', from: f.name }, claimedBytes: f.size, ...(f.bytes ? { bytes: f.bytes } : {}), ...(f.mime ? { claimedMime: f.mime } : {}), ...(f.lost ? { lost: f.lost } : {}) }),
               }
             : {}),
-          ...(o.autoStartMs ? { noRetry: true } : {}),
+          ...(o.autoStartMs || o.carry ? { noRetry: true } : {}),
           onTrace: (items, loops, toolCalls) => {
             trace = { items: [...items], loops, toolCalls }
             watch?.see(items)
@@ -2961,7 +3017,7 @@ export class Run {
     const pending = media ? (result as MediaCallResult).pending : undefined
     const costLookup = media ? (result as MediaCallResult).costLookup : undefined
     const status: EventStatus = pending ? 'awaiting' : (s.status ?? (result.ok ? 'ok' : 'error'))
-    const outOfTime = windowCuts ? `${o.step} window (${GATE_WINDOW_MS / 1000} s) closed; passed through` : `out of time for the ${o.step} step`
+    const outOfTime = o.carry ? `no answer from the harness in ${CARRY_MS / 1000} s; the plain model answers instead` : windowCuts ? `${o.step} window (${GATE_WINDOW_MS / 1000} s) closed; passed through` : `out of time for the ${o.step} step`
     const aborted = this.stopReason ?? (budget.signal.aborted ? outOfTime : (this.tooLate(o.step) ?? 'aborted'))
     const error = pending ? undefined : (s.error ?? (result.ok ? undefined : result.aborted ? aborted : result.error))
     const response: Event['response'] = { text: result.text }
@@ -3465,7 +3521,7 @@ export class Run {
     const sec = this.turn.council.secretary
 
     // §17 a visitor of an approved site watches the clock: once two seats have answered, the others get as long again. An agent at work is waited for.
-    const enough = this.turn.site && this.anonymous && peers.every((p) => viaOf(p) === 'cascade') ? enoughAnswers(() => this.answersIn.abort()) : undefined
+    const enough = this.turn.site && this.anonymous && peers.every((p) => viaOf(p) === 'cascade') ? enoughAnswers(() => this.answersIn.abort(), undefined, peers.some((p) => p.carry) ? CARRIED_LONE_MS : undefined) : undefined
     const history = this.history
     await Promise.all(
       peers.map(async (peer) => {

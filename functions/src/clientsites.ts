@@ -308,6 +308,12 @@ export async function giveBackWake(db: Firestore, site: string, now: number): Pr
 
 // ---------------------------------------------------------------- SITE_HARNESSES: usage
 
+/** What a site's visitors have used today. */
+export async function siteUsedToday(db: Firestore, site: string, now = Date.now()): Promise<SiteUse> {
+  const snap = await db.doc(counterPath(site, today(new Date(now)))).get()
+  return { calls: Number(snap.get('calls') ?? 0), runnerSeconds: Number(snap.get('runnerSeconds') ?? 0) }
+}
+
 /** What one finished model call adds to its site's day. */
 export interface SiteUse {
   calls: number

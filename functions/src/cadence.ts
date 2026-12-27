@@ -59,11 +59,13 @@ export class Cadence {
 /** What the event of a grader nobody waited for says. */
 export const GRADES_IN_LINE = 'not waited for: enough seats had graded'
 
-/** How long the graders still at work get after the second one is done, and after the first. */
-export const GRADE_GRACE_MS = 10_000
+/** How long the graders still at work get after the second one is done, as long as the two took but within these, and after the first. */
+export const GRADE_GRACE_MS = 5_000
+export const GRADE_GRACE_MOST_MS = 10_000
 export const LONE_GRADE_GRACE_MS = 40_000
 
 export async function enoughGrades(batches: Array<Promise<{ grader: string; grades: unknown[] }>>, end: () => void, graceMs = GRADE_GRACE_MS, loneMs = LONE_GRADE_GRACE_MS): Promise<void> {
+  const began = Date.now()
   const graders = new Set<string>()
   let left = batches.length
   const timers: NodeJS.Timeout[] = []
@@ -73,7 +75,7 @@ export async function enoughGrades(batches: Array<Promise<{ grader: string; grad
         const { grader, grades } = await b
         if (!grades.length || graders.has(grader) || left === 1) return
         graders.add(grader)
-        if (graders.size <= 2) timers.push(setTimeout(end, graders.size === 1 ? loneMs : graceMs))
+        if (graders.size <= 2) timers.push(setTimeout(end, graders.size === 1 ? loneMs : Math.max(graceMs, Math.min(GRADE_GRACE_MOST_MS, Date.now() - began))))
       } finally {
         left--
         if (!left) timers.forEach(clearTimeout)
@@ -82,10 +84,12 @@ export async function enoughGrades(batches: Array<Promise<{ grader: string; grad
   )
 }
 
+export const ANSWER_GRACE_MS = 6_000
+
 /** What the event of a seat nobody waited for says. */
 export const ANSWERS_IN_LINE = 'not waited for: enough seats had answered'
 
-export function enoughAnswers(end: () => void, graceMs = GRADE_GRACE_MS, loneMs = LONE_GRADE_GRACE_MS): { answered: () => void; over: () => void } {
+export function enoughAnswers(end: () => void, graceMs = ANSWER_GRACE_MS, loneMs = LONE_GRADE_GRACE_MS): { answered: () => void; over: () => void } {
   const began = Date.now()
   let n = 0
   const timers: NodeJS.Timeout[] = []

@@ -29,6 +29,7 @@ import { appendFileSync, chownSync, mkdirSync, rmSync, writeFileSync, chmodSync 
 import { dirname, join } from 'node:path'
 import { attemptLabel, createProxy, isFreeModel, planAttempts, TIMEOUTS } from './proxy.mjs'
 import { findProvider } from './providers.mjs'
+import { FREE_TIERS } from './freetiers.mjs'
 import { ADAPTERS } from './adapters/index.mjs'
 import { bearerOk, chooseWire, composePrompt, LineSplitter, jsonLine, newId, parseUids, ResponsesWriter, runLimits, UidPool, withSystem } from './lib.mjs'
 
@@ -171,7 +172,7 @@ async function runOnce(req, res, body) {
   const providerId = String(req.headers['x-runner-provider'] || body.provider || '')
   if (body.provider && req.headers['x-runner-provider'] && body.provider !== req.headers['x-runner-provider'])
     return err(res, 400, 'provider in the body and X-Runner-Provider differ')
-  const provider = userKey ? findProvider(providerId) : undefined
+  const provider = userKey ? (FREE_TIERS[providerId] ?? findProvider(providerId)) : undefined
   if (userKey && (!provider || provider.media)) return err(res, 400, `unknown text provider ${JSON.stringify(providerId)}`)
   // The wire the CLI speaks: on the free route OpenRouter serves every wire; on a user's
   // provider, the first wire both share.
@@ -296,7 +297,7 @@ async function runOnce(req, res, body) {
     writer.status(
       `run ${runId}: ${adapter.name} ${versions[adapter.id] ?? adapter.version} · ${model} · ${limits.step ? `${limits.step} step · ` : ''}limit ${seconds} s${adapter.turnCap ? ` · at most ${limits.turns} turns` : ''}`,
     )
-    if (provider) writer.status(`on your ${provider.name} key · ${wire} API · ${provider.host}`)
+    if (provider) writer.status(`on ${FREE_TIERS[provider.id] ? provider.name : `your ${provider.name} key`} · ${wire} API · ${provider.host}`)
     if (images.length) writer.status(`${images.length} image${images.length === 1 ? '' : 's'} in the input: sent with ${model}'s model calls where the prompt names them`)
     if (!userKey) {
       const alts = planAttempts({ asked: model, fallbacks: fallbackList, sources: SOURCES, hosts: HOST_KEYS, api: wire })

@@ -6,13 +6,20 @@ import { db, functions } from '../firebase'
 import { inEea } from '../hooks/useConversation'
 import { siteName } from '../council/bridge'
 import type { RunTurnResult } from '../council/run-types'
-import { askCouncil, failureOf, promptProblem, standing, type FailKind, type ToSite } from './protocol'
+import { askCouncil, councilOf, failureOf, promptProblem, standing, type FailKind, type ToSite } from './protocol'
 
 export interface Question {
   id: string
   prompt: string
   state: string
   done: boolean
+}
+
+const COUNCIL_STATE = {
+  answering: (names: string) => `Asked: ${names}`,
+  grading: (names: string) => `${names} are grading each other’s answers`,
+  combining: () => 'The best one is writing the combined answer',
+  done: (names: string) => `Asked: ${names}`,
 }
 
 interface Running {
@@ -25,7 +32,7 @@ interface Running {
 
 const cancelTurn = (t: RunTurnResult) => httpsCallable<RunTurnResult, unknown>(functions, 'cancelTurn')(t).catch(() => {})
 
-export function useAsk(site: string, tell: (m: ToSite) => void) {
+export function useAsk(site: string, tell: (m: ToSite) => void, levels: boolean) {
   const [asked, setAsked] = useState<Question[]>([])
   /** The question under way: its turn once it has one, and what ends the listening. */
   const now = useRef<Running | undefined>(undefined)
@@ -42,7 +49,7 @@ export function useAsk(site: string, tell: (m: ToSite) => void) {
 
   const fail = useCallback((id: string, f: { kind: FailKind; say: string }) => finish(id, { type: 'bw-failed', id, ...f }, f.say), [finish])
 
-  const ask = useCallback(async (id: string, prompt: string) => {
+  const ask = useCallback(async (id: string, prompt: string, ais = 1) => {
     if (now.current) return tell({ type: 'bw-failed', id, kind: 'busy', say: 'Your subscriptions are still answering the question before this one.' })
     const problem = promptProblem(prompt)
     if (problem) return tell({ type: 'bw-failed', id, kind: 'failed', say: problem })
@@ -52,14 +59,14 @@ export function useAsk(site: string, tell: (m: ToSite) => void) {
     let turn: RunTurnResult
     try {
       const run = httpsCallable<unknown, RunTurnResult>(functions, 'runTurn')
-      turn = (await run({ prompt, forSite: site, council: askCouncil(), ...(inEea() ? { region: 'eea' } : {}) })).data
+      turn = (await run({ prompt, forSite: site, council: askCouncil(ais, levels), ...(inEea() ? { region: 'eea' } : {}) })).data
     } catch (err) {
       return fail(id, failureOf(err as { message?: string; details?: unknown }))
     }
     mine.turn = turn
     if (mine.stopped) return void cancelTurn(turn)
     const at = `conversations/${turn.cid}/turns/${turn.tid}`
-    let doc_: { status?: string; error?: string } | undefined
+    let doc_: Parameters<typeof standing>[0]
     let events: Parameters<typeof standing>[1] | undefined
     let said = ''
     /** The turn can say "done" a moment before its last event is here: a failure is told only when it still stands then. */
@@ -72,12 +79,14 @@ export function useAsk(site: string, tell: (m: ToSite) => void) {
         doubt ??= setTimeout(() => look(true), 2500)
         return
       }
-      if (s.at === 'answered') return finish(id, { type: 'bw-answer', id, text: s.text, by: s.by }, `answered by ${s.by}`)
-      const line = `${s.plan}|${s.state}`
+      const council = ais > 1 ? councilOf(doc_, events, siteName) : undefined
+      const names = council?.seats.map((x) => x.name).join(', ')
+      if (s.at === 'answered') return finish(id, { type: 'bw-answer', id, text: s.text, by: s.by, ...(council ? { council } : {}) }, council && council.answers.length > 1 ? `answered by ${names}` : `answered by ${s.by}`)
+      const line = JSON.stringify(council ?? [s.plan, s.state])
       if (line === said) return
       said = line
-      show(id, s.plan ? `${s.plan} is working on it` : 'starting')
-      tell({ type: 'bw-progress', id, plan: s.plan, state: s.state })
+      show(id, council?.seats.length ? COUNCIL_STATE[council.stage](names!) : s.plan ? `${s.plan} is working on it` : 'starting')
+      tell({ type: 'bw-progress', id, plan: s.plan, state: s.state, ...(council ? { council } : {}) })
     }
     const lost = (e: Error) => fail(id, failureOf(e))
     mine.quiet.push(
@@ -85,7 +94,7 @@ export function useAsk(site: string, tell: (m: ToSite) => void) {
       onSnapshot(doc(db, at), (s) => { doc_ = s.data(); look() }, lost),
       onSnapshot(query(collection(db, `${at}/events`), orderBy('seq')), (s) => { events = s.docs.map((d) => d.data()); look() }, lost),
     )
-  }, [site, tell, fail, finish])
+  }, [site, tell, levels, fail, finish])
 
   const stop = useCallback((id: string) => {
     const mine = now.current

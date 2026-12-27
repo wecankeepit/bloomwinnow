@@ -53,3 +53,12 @@ body {
 :root {
   --wikiware-bubble-right: calc(100% - 56px);
 }
+
+/* Under a finger: the web and thinking switches below the prompt box are easy to read and to hit. */
+@media (pointer: coarse) {
+  label.rounded-full:has(> select) {
+    height: 32px;
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+}

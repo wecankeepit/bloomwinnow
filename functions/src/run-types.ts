@@ -51,6 +51,8 @@ export interface Peer {
    * pairs, the one it sits on (`root` and `model` are that pair's), and every pair left behind with why. Set only by the server, never taken from a caller.
    */
   auto?: { pairs: Array<{ harness: string; model: string }>; at: number; tried: Array<{ harness: string; model: string; why: string; kind: string; secs: number; eid?: string }> }
+  /** §17 a free seat of an approved site whose respond runs inside the day's top free harness first (carry.ts); its grades and synthesis stay plain. */
+  carry?: true
   asked?: {
     sub: 'anthropic' | 'openai' | 'google' | 'nous' | 'opencode'
     /** Absent on a seat asked for at its harness's own default (§15.18, `harnessDefault`). */

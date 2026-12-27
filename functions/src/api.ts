@@ -56,7 +56,7 @@ import { PAYMENTS_PROFILE, heldKinds, resolveScheme, type ResolvedScheme } from 
 import { readOwnSpend, sealSecretOpt } from './paidkey.js'
 import { readProfile } from './sealed.js'
 import { API_FALLBACK, API_SUB, councilPriority, isSubSeat, providerOf, resolveSub, type Asked as SubAsked, type Sub } from './subseats.js'
-import { DEFAULT_SUBS, isSubsSeat, resolveSubs, seatProblem, type SubsAsked } from './subfallback.js'
+import { DEFAULT_SUBS, isSubsSeat, resolveSubs, dealPlans, seatProblem, sitOn, type SubsAsked } from './subfallback.js'
 import { MAX_PEERS, RUNNER_HARNESSES, rootVia, startTurn, stopTurn } from './run.js'
 import { API_MCP, API_TIMEOUT_S, MCP_TIMEOUT_S, mcpBaseOf } from './mcpwire.js'
 // §15.17 used only inside the handler: mcp.ts imports this module back (startRun, readRun, waitFor).
@@ -163,7 +163,7 @@ async function resolveSubSeats(db: Firestore, uid: string, raw: unknown, sub: bo
   for (const [i, p] of peers.entries()) {
     const id = p && typeof p === 'object' && typeof (p as { id?: unknown }).id === 'string' && (p as { id: string }).id ? (p as { id: string }).id : `s${i + 1}`
     if (many(p)) {
-      const r = await resolveSubs(p as Record<string, unknown>, all, catalog, cp.priority, { programs, ...(defaultOrder ? { defaultOrder } : {}), vendors: !!o.front, ...(o.front?.images ? { files: true as const } : {}), ...(o.front?.backup ? { backup: true as const } : {}), skip: subsSkip(db, uid, { programs, thinking, alone: peers.length === 1, later: !!o.later, ...(o.ownAccount ? { ownAccount: true as const, promptChars: o.promptChars, ...(o.attached ? { attached: o.attached } : {}) } : {}), ...(o.front ? { front: { ...o.front, hb: frontHb } } : {}) }) })
+      const r = await resolveSubs(p as Record<string, unknown>, all, catalog, cp.priority, { programs, ...(defaultOrder ? { defaultOrder } : {}), vendors: !!o.front || !!o.grades, ...(o.front?.images ? { files: true as const } : {}), ...(o.front?.backup ? { backup: true as const } : {}), skip: subsSkip(db, uid, { programs, thinking, alone: peers.length === 1 && !o.grades, later: !!o.later, ...(o.ownAccount ? { ownAccount: true as const, promptChars: o.promptChars, ...(o.attached ? { attached: o.attached } : {}) } : {}), ...(o.front ? { front: { ...o.front, hb: frontHb } } : {}) }) })
       if ('refuse' in r) throw new HttpsError('invalid-argument', `peer ${id}: ${r.refuse}`)
       asked.set(i, r.asked)
       out.push(r.seat)
@@ -235,6 +235,8 @@ export interface CouncilOpts {
   ownAccount?: boolean
   /** §17 ... and the length of its prompt, so a chat site it does not fit is passed over. */
   promptChars?: number
+  /** §17 the window for a site: the seat will sit on a council, so its plan must be able to grade, and its candidates carry their vendors. */
+  grades?: true
   /** §17 SITE_OWN_TOOLS: ... and its attached files that are not text; a candidate that cannot take all of them is passed over. */
   attached?: FileFacts[]
 }
@@ -253,6 +255,33 @@ export async function resolveOwnSubs(db: Firestore, uid: string, raw: unknown, o
   const picked = new Map<string, Asked>()
   for (const [i, a] of asked) if (ids[i]) picked.set(ids[i]!, a)
   return { council: out, picked }
+}
+
+/**
+ * §17 the window for a site: a council over the signed-in person's own subscriptions, every seat `subs: 'default'`. The saved order is resolved once and dealt
+ * (dealPlans), so each seat sits on a plan of its own; the seats there is no plan for are left out. With one plan it is that one seat.
+ */
+export async function resolveOwnCouncil(db: Firestore, uid: string, raw: { peers: Array<Record<string, unknown>> }, o: CouncilOpts = {}): Promise<{ council: unknown; picked: Map<string, Asked> }> {
+  const [first] = raw.peers
+  const one = { ...raw, peers: [first!] }
+  if (raw.peers.length === 1) return resolveOwnSubs(db, uid, one, o)
+  // Plans that answer but can't grade are no council; the one seat alone may still take them, and refuses in its own words.
+  const found = await resolveOwnSubs(db, uid, one, { ...o, grades: true }).catch((e: unknown) => {
+    if (e instanceof HttpsError && e.code === 'invalid-argument') return undefined
+    throw e
+  })
+  const asked = [...(found?.picked.values() ?? [])][0] as SubsAsked | undefined
+  const lists = dealPlans(asked?.candidates ?? [], raw.peers.length)
+  if (lists.length < 2) return resolveOwnSubs(db, uid, one, o)
+  const picked = new Map<string, Asked>()
+  const peers = lists.map((candidates, i) => {
+    const { subs: _s, surface: _f, priority: _p, ...rest } = raw.peers[i]!
+    const seat = { ...rest, asked: { ...asked!, candidates } } as unknown as Peer
+    sitOn(seat, candidates[0]!)
+    picked.set(seat.id, seat.asked as SubsAsked)
+    return seat
+  })
+  return { council: { ...raw, peers }, picked }
 }
 
 export async function startCouncil(db: Firestore, uid: string, raw0: unknown, fill = API_FILL, sub = API_SUB, o: CouncilOpts = {}): Promise<{ council: unknown; picked?: Set<string> | Map<string, Asked | true> }> {

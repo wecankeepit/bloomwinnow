@@ -18,7 +18,7 @@ export default {
           api: ctx.wire === 'messages' ? 'anthropic-messages' : 'openai-completions',
           apiKey: '$BW_KEY',
           authHeader: true,
-          models: [{ id: ctx.model, name: ctx.model, reasoning: true, contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+          models: [{ id: ctx.model, name: ctx.model, reasoning: true, contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, ...(ctx.wire === 'messages' ? {} : { compat: { supportsStore: false } }) }],
         },
       },
     }

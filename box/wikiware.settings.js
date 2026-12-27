@@ -20,7 +20,7 @@ module.exports = {
 
   /* Free models, asked of this same project's council the way its other client sites ask it (§17): under an address of the box's own, where no
      page is served, since the page's own address is not a client site. The key is the page's public configuration.
-     Until functions/src/sites.ts has an entry for that address, the box gets what any visitor gets, 5 runs a day. */
+     functions/src/sites.ts has the entry for that address, with its limits. */
   gateway: {
     web: { projectId: 'your-project-id', apiKey: 'YOUR_FIREBASE_API_KEY' },
     catalog: 'https://firestore.googleapis.com/v1/projects/your-project-id/databases/(default)/documents/system/catalog?mask.fieldPaths=models',

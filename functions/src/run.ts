@@ -68,7 +68,7 @@ import { RUNNER_KEY_ONLY } from './runner-wires.js'
 import { findSecret } from './secrets.js'
 import { getAuth } from 'firebase-admin/auth'
 import { refuseBridge } from './bridge.js'
-import { corsFor, CLIENT_SITES, SITES, addSiteUse, ownBesideKeyAt, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUseOf, withSiteRun } from './clientsites.js'
+import { corsFor, CLIENT_SITES, SITES, addSiteUse, clientSitesOn, isHomeOrigin, siteNamed, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUseOf, withSiteRun } from './clientsites.js'
 import { NONE_TOOL, asCatalog, isProgram, laneOfSeat, programBody, programSeatProblem } from './programseats.js'
 import { API_FALLBACK } from './subseats.js'
 import { PLACEMENT, allowanceOf, fallsBack, movedLine, nextCandidate, elsewhereOf, lostAttempt, nodeLostOf, noteAttempt, notServedOf, placementCandidates, sitOn } from './subfallback.js'
@@ -581,14 +581,16 @@ export async function resolveAutoSeats(raw: unknown, o: { site: boolean; harness
 }
 
 export async function startForOrigin(who: { uid: string; anonymous: boolean }, data: Partial<RunTurnRequest>, origin: unknown, { siteKey, ...o }: StartTurnOptions & { siteKey?: unknown } = {}): Promise<RunTurnResult> {
-  // §17 SITE_OWN_BESIDE_KEY: a signed-in person's browser on a site whose server holds the key: their own subscriptions, and nothing else.
-  const beside = !who.anonymous && siteKey === undefined ? ownBesideKeyAt(origin) : undefined
-  if (beside) {
+  // §17 "The window for a site": from bloomwinnow's own page for an approved site; the person's own subscriptions, and nothing else.
+  if (data.forSite !== undefined) {
+    const name = clientSitesOn() && siteOwnAccountOn() && typeof origin === 'string' && isHomeOrigin(origin) ? siteNamed(data.forSite) : undefined
+    if (!name) throw new HttpsError('failed-precondition', 'this site may not ask here. Nothing was counted.')
+    if (who.anonymous) throw new HttpsError('failed-precondition', `${name}: sign in with Google to use your own subscriptions. Nothing was counted.`)
     const own = await ownAccountOf(who.uid, data, o)
     if (!own || cleanCouncil(own.council, own.picked).peers.some((p) => !own.picked.has(p.id))) {
-      throw new HttpsError('failed-precondition', `${beside}: from this site's page you can ask only over your own subscriptions (one seat with \`subs: "default"\`). Nothing was counted.`)
+      throw new HttpsError('failed-precondition', `${name}: a site can ask only over your own subscriptions (one seat with \`subs: "default"\`). Nothing was counted.`)
     }
-    return startOwn(beside, who, { ...data, council: own.council as RunTurnRequest['council'] }, { ...o, picked: own.picked })
+    return startOwn(name, who, { ...data, council: own.council as RunTurnRequest['council'] }, { ...o, picked: own.picked })
   }
   const site = siteOfOrigin(origin, { uid: who.uid, key: siteKey })
   if (!site) return startTurn(who, data, o)
@@ -617,7 +619,7 @@ export async function startForOrigin(who: { uid: string; anonymous: boolean }, d
   return withSiteRun(getFirestore(), site, start, Date.now(), { harnessSeats: harnesses && council.peers.some((p) => isAgent(p)) })
 }
 
-/** §17 SITE_OWN_BESIDE_KEY: the turn itself, checked as any site's council and tagged with the site; it spends none of the site's free allowance. */
+/** §17 "The window for a site": the turn itself, checked as any site's council and tagged with the site; it spends none of the site's free allowance. */
 async function startOwn(site: string, who: { uid: string; anonymous: boolean }, data: Partial<RunTurnRequest>, o: StartTurnOptions): Promise<RunTurnResult> {
   const attached = Array.isArray(data.attachments) ? data.attachments.length : 0
   if (attached && !siteOwnToolsOn()) throw new HttpsError('failed-precondition', `${site}: a seat over your subscriptions takes no attachments on this site. Nothing was counted.`)

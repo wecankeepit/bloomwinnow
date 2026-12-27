@@ -648,6 +648,9 @@ export interface HeartbeatSeat {
   readAt?: unknown
 }
 
+/** `bridgeProblem` for an account that never paired a onebrowser. */
+export const NOT_PAIRED = 'no bridge is paired with your account (pair it on the keys screen)'
+
 export async function bridgeProblem(
   db: Firestore,
   uid: string,
@@ -661,7 +664,7 @@ export async function bridgeProblem(
 ): Promise<string | undefined> {
   if (anonymous) return 'bridge seats need you signed in with Google and a paired bridge'
   const pairing = await db.doc(`users/${uid}/private/bridge`).get()
-  if (!pairing.exists) return 'no bridge is paired with your account (pair it on the keys screen)'
+  if (!pairing.exists) return NOT_PAIRED
   const hb = await readHeartbeat(dbReader(db), uid, now)
   const seen = hb?.lastSeen
   const seenMs = typeof seen === 'number' ? seen : (seen as Timestamp | undefined)?.toMillis?.()

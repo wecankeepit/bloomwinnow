@@ -5,6 +5,7 @@
  * This page shows people's own conversations and keys. So the model gets only the words on controls outside data-private, and the record of a
  * visit holds shapes and no words.
  */
+import { BLOOMWINNOW } from './wikiware/account.js'
 import { startSite } from './wikiware/site.js'
 
 export const startBox = () =>
@@ -13,6 +14,7 @@ export const startBox = () =>
     site: 'bloomwinnow',
     server: 'https://us-central1-your-project-id.cloudfunctions.net/wikiware',
     room: 'site',
+    gateway: BLOOMWINNOW,
     answers: '#results',
     words: 'controls',
     watch: { words: 'public' },

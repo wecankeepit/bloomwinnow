@@ -27,7 +27,7 @@ import { STREAM_NOT_YET, bareRoot, completionOf, modelList, notYet, pickIds, pic
 import { API_STREAM, DIRECT_DEADLINE_MS, DIRECT_MAX_WAIT_S, STREAM_END_MS, STREAM_ONLY_DIRECT, directPath, streamChat, streamEvents, watchRun, type StreamRes, type Watch } from './stream.js'
 import { findEntry } from './catalog-sources.js'
 import { API_FILL, listsWithin, modelsView, shapeCouncil, stopOf } from './apiseats.js'
-import { GEMINI_SITE, PROGRAM_KIND, PROGRAM_SEATS, bridgeProblem, geminiPictureTurn, limitsOf, siteOfRoot, surfaceName, type SiteCatalog } from './bridgeseats.js'
+import { GEMINI_SITE, NOT_PAIRED, PROGRAM_KIND, PROGRAM_SEATS, bridgeProblem, geminiPictureTurn, limitsOf, siteOfRoot, surfaceName, type SiteCatalog } from './bridgeseats.js'
 import { dbReader, readCatalog, readCatalogs, readHeartbeat } from './bridgemerge.js'
 import { HELD_SURFACES, NO_TOOLS_AT_ALL, asCatalog, isProgram, listsNone } from './programseats.js'
 import { siteOwnToolsOn } from './clientsites.js'
@@ -150,7 +150,8 @@ async function resolveSubSeats(db: Firestore, uid: string, raw: unknown, sub: bo
   if (peers.some(many)) {
     // What startTurn would refuse for the whole bridge (no pairing, not seen, not taking) refuses here as it would there.
     const whole = await bridgeProblem(db, uid, false, Date.now(), [])
-    if (whole) throw new HttpsError('failed-precondition', whole)
+    // §17 a site tells its visitor what onebrowser is, or that theirs is off, without reading words.
+    if (whole) throw new HttpsError('failed-precondition', whole, o.ownAccount ? { kind: whole === NOT_PAIRED ? 'not_paired' : 'bridge_off' } : undefined)
   }
   const thinking = typeof c?.thinking === 'number' && [1, 2, 3, 4, 5].includes(c.thinking) ? (c.thinking as 1 | 2 | 3 | 4 | 5) : undefined
   const programs = o.programsOn ?? PROGRAM_SEATS

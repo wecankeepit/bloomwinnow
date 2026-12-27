@@ -1,19 +1,22 @@
 /**
- * The approved sites: other websites whose visitors may ask this council through their own page. Empty means none.
+ * The approved sites: other websites whose visitors may ask this council through their own page.
  * What each field does is said at `ClientSite` in clientsites.ts.
  */
 import type { ClientSite } from './clientsites.js'
 
 /** The approved sites, by name. The name is what a turn's `site` field and the counter document carry. */
 export const SITES: Record<string, ClientSite> = {
-  // example: {
-  //   origins: ['https://www.example.com'],
-  //   // A site whose own server asks proves itself with a secret it sends; this is that secret's sha256, in hex.
-  //   keyHash: '',
-  //   dailyCap: 100,
-  //   visitorRuns: 100,
-  //   maxCalls: 300,
-  //   maxRunnerSeconds: 0,
-  //   maxAttachBytes: 0,
-  // },
+  // The prompt box at the foot of the page (box/), whose own function asks for all its visitors. No page is served at this address. Without a
+  // `keyHash` anybody who sends the address can use up the box's free runs of the day, and nothing more. To prevent that, put here the SHA-256, in
+  // hex, of the key that siteKey() in box/wikiware/free.js makes from the box's BOX_SEAL.
+  box: {
+    origins: ['https://box.your-project-id.web.app'],
+    dailyCap: 100,
+    visitorRuns: 100,
+    maxCalls: 200,
+    maxRunnerSeconds: 0,
+    maxAttachBytes: 0,
+  },
+  // Another website goes here the same way, with its own address in `origins`. If its visitors should also be able to ask their own subscriptions,
+  // through the window /ask-for.html, its address goes in ASK_SITES (src/ask/protocol.ts) too.
 }

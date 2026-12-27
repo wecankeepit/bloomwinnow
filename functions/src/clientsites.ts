@@ -28,19 +28,8 @@ export const forceSiteOwnTools = (on: boolean | undefined): void => {
 }
 export const siteOwnToolsOn = (): boolean => forcedOwnTools ?? SITE_OWN_TOOLS
 
-export const SITE_OWN_BESIDE_KEY: readonly string[] = []
-
-let forcedBeside: readonly string[] | undefined
-/** Tests only: SITE_OWN_BESIDE_KEY as this test wants it (undefined: the constant). */
-export const forceSiteOwnBesideKey = (sites: readonly string[] | undefined): void => {
-  forcedBeside = sites
-}
-
-/** The site of SITE_OWN_BESIDE_KEY whose address this is, or undefined (also while SITE_OWN_ACCOUNT or CLIENT_SITES is off). */
-export const ownBesideKeyAt = (origin: unknown, sites: Record<string, ClientSite> = SITES): string | undefined =>
-  siteOwnAccountOn() && clientSitesOn() && typeof origin === 'string'
-    ? (forcedBeside ?? SITE_OWN_BESIDE_KEY).find((name) => sites[name]?.keyHash && sites[name].origins.includes(origin))
-    : undefined
+export const siteNamed = (address: unknown, sites: Record<string, ClientSite> = SITES): string | undefined =>
+  address === HOME_ORIGINS[0] ? (sites.box ? 'box' : undefined) : typeof address === 'string' ? Object.entries(sites).find(([, s]) => s.origins.includes(address))?.[0] : undefined
 
 export interface ClientSite {
   /** Exact `Origin` header values (scheme and host, no path, no trailing slash). */

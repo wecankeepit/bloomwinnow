@@ -23,6 +23,10 @@ maker uses for other projects, and the tests. Comments that say § point to a de
 The code can also ask the AI programs and websites you are signed in to on a computer of your own, through a separate program, onebrowser,
 that you pair in the settings. onebrowser isn't public yet. Until a machine is paired, that part does nothing.
 
+Other websites can offer their visitors the same: a small window, `/ask-for.html`, asks the visitor's own computer and hands the answer back
+to the site. The visitor signs in and says yes in that window, so the site never sees the account. The prompt box at the foot of this page
+offers it too, as "Continue with Bloomwinnow".
+
 ## Ask it from your own programs
 
 Sign in, open the settings and make a bloomwinnow API key. It is shown once, and it starts at most 40 runs a day unless you change that.
@@ -39,6 +43,7 @@ choose bloomwinnow in its settings.
 ```
 src/                 the page: React, TypeScript, Tailwind
   shell/             the main area and its four panels
+  ask/               the window that lets another website ask a visitor's own subscriptions
   council/           who sits on the council, and what the page knows about models
 functions/src/       the server: Firebase Functions
   run.ts             one turn from start to end: respond, grade, rank, write

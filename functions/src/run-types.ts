@@ -560,6 +560,8 @@ export interface RunTurnRequest {
   prompt: string
   attachments?: Attachment[]
   council: CouncilSnapshot
+  /** §17 "The window for a site": the approved site's address, sent only by bloomwinnow's own page /ask-for.html. */
+  forSite?: string
 }
 
 export interface RunTurnResult {

@@ -28,9 +28,6 @@ module.exports = {
     origin: 'https://box.your-project-id.web.app',
   },
 
-  /* A visitor's own GitHub Copilot plan needs an OAuth app for this site first. Without an id it is shown as coming soon. */
-  copilot: { clientId: '' },
-
   box: {
     about: `bloomwinnow sends one question to several AI models (the council), has each of them grade all the answers without being told whose they are, and has the \
 best-ranked one write the final answer. Its motto is "better than any lone AI agent". The larger prompt box, in the panel right above yours, is where questions \

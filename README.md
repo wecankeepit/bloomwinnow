@@ -20,8 +20,8 @@ Nothing is hidden: turn off the clean view and the page shows every message that
 This is a copy of the working code without its keys, accounts and project names. It leaves out a few paid extras its
 maker uses for other projects, and the tests. Comments that say § point to a design document that isn't here either.
 
-The code can also ask the AI programs and websites you are signed in to on a computer of your own, through a separate program, onebrowser,
-that you pair in the settings. onebrowser isn't public yet. Until a machine is paired, that part does nothing.
+The code can also ask the AI programs and websites you are signed in to on a computer of your own, through a separate program,
+[onebrowser](https://github.com/wecankeepit/onebrowser), that you pair in the settings. Until a machine is paired, that part does nothing.
 
 Other websites can offer their visitors the same: a small window, `/ask-for.html`, asks the visitor's own computer and hands the answer back
 to the site. The visitor signs in and says yes in that window, so the site never sees the account. The prompt box at the foot of this page

@@ -29,10 +29,12 @@ import { findEntry } from './catalog-sources.js'
 import { API_FILL, listsWithin, modelsView, shapeCouncil, stopOf } from './apiseats.js'
 import { GEMINI_SITE, NOT_PAIRED, PROGRAM_KIND, PROGRAM_SEATS, bridgeProblem, geminiPictureTurn, limitsOf, siteOfRoot, surfaceName, type SiteCatalog } from './bridgeseats.js'
 import { dbReader, readCatalog, readCatalogs, readHeartbeat } from './bridgemerge.js'
-import { HELD_SURFACES, NO_TOOLS_AT_ALL, asCatalog, isProgram, listsNone } from './programseats.js'
+import { HELD_SURFACES, NO_TOOLS_AT_ALL, asCatalog, isProgram, listsNone, noToolsSurface, noToolsWhy } from './programseats.js'
 import { siteOwnToolsOn } from './clientsites.js'
 import { SURFACE_OF, channelPlans, frontAskOf, simpleCouncil, simpleView, waitingOf, type FrontAsk, type NotCounted, type Waiting } from './simpleask.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, PICTURE, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
+import { deleteHeld, deleteRun, keepDeps, type KeepDeps } from './keepdelete.js'
+import { keepMarkerPath } from './keepruns.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, GENERAL_ASK, PICTURE, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
 import { PICTURE_WORDS, isPictureBody, isPictureRun, pictureAskOf, pictureOf, pictureOrder, pictureSeatAt, pictureSites, pictureView, type PictureSeat } from './picture.js'
 import { ImagesError, fetchImages, filesNotTaken, imagesProblem, needOf, noPlanTakesLine, type FetchedImage, type FileFacts, type ImageFetch, type ImageNeed } from './askimages.js'
 import { storageBlobs, type Blobs } from './artifacts.js'
@@ -43,7 +45,7 @@ import { applyPlans, applyScheme, audioGeneral, generalMeasure, generalOf, textG
 import { audioAskOf, audioView } from './audio.js'
 import { measureAudioAsk, readAudio, startAudio } from './audiojob.js'
 import { readVideo, startVideo, videoDeps, videoView, type VideoDeps } from './videojob.js'
-import { claimRequestId, heldView, holdAsk, markInteractive, recordRequestId, releaseRequestId } from './frontstore.js'
+import { claimRequestId, heldView, holdAsk, markInteractive, recordRequestId, releaseRequestId, requestPathOf } from './frontstore.js'
 import { HARNESS_DEFAULT } from './harnessdefault.js'
 import { ownerPlansOf, schemeEverywhereOn, schemeFields, type OwnerPlans } from './ownerplans.js'
 import type { ModelEntry } from './catalog-types.js'
@@ -198,6 +200,8 @@ function subsSkip(db: Firestore, uid: string, o: { programs: boolean; thinking?:
     // §17 ... and its attached files: every one, or the candidate is passed over in words, never sent a line about a file it cannot open.
     const cannot = o.ownAccount && o.attached?.length ? filesNotTaken(cat, seat, o.attached) : undefined
     if (cannot) return cannot
+    // §15.28 A `tools: "none"`: only a program that lists `none` (codex included); never a web site.
+    if (o.front?.tools === 'none' && !noToolsSurface(cat, seat.route)) return noToolsWhy(cat)
     // §15.19 D an ask with images: a candidate takes every one of them or is passed over (never lines).
     const im = o.front?.images ? imagesProblem(cat, seat, o.front.images, { alone: o.alone }) : undefined
     if (im) return im
@@ -220,6 +224,8 @@ export interface FrontOpts {
   images?: ImageNeed
   /** §15.20 the contact sheets after a Google content refusal: Hermes is asked at backuppick.ts's model, in this resolution too. */
   backup?: true
+  /** §15.28 A `tools: "none"`: a candidate is a program whose catalog lists `none` (noToolsSurface), or it is passed over in words. */
+  tools?: 'none'
 }
 
 /** startCouncil's options beyond the switches: §15.16 API_FALLBACK and PROGRAM_SEATS as a test wants them, and whether the turn joins a conversation (`cid`). */
@@ -418,12 +424,20 @@ async function chatCompletion(db: Firestore, who: ApiCaller, body: unknown, d: A
  * one, and nothing else is read first). §15.3: a seat waiting on the bridge is described from
  * its request's status and times (withBridgeState).
  */
+/** The not-found of a run read: §15.28 B in words ("this run was deleted") when the same account's keep: false marker still stands, else the ordinary one. One read, on this path only. */
+async function noSuchRun(db: Firestore, uid: string, cid: string, tid: string): Promise<HttpsError> {
+  const m = /^[A-Za-z0-9_-]{1,64}$/.test(cid) && /^[A-Za-z0-9_-]{1,64}$/.test(tid) ? await db.doc(keepMarkerPath(cid, tid)).get().catch(() => undefined) : undefined
+  return new HttpsError('not-found', m?.exists && m.get('uid') === uid ? KEEP_GONE_LINE : 'no such run')
+}
+
 export async function readRun(db: Firestore, uid: string, cid: string, tid: string, withEvents: boolean) {
   const c = await db.doc(`conversations/${cid}`).get()
-  if (!c.exists || c.get('uid') !== uid) throw new HttpsError('not-found', 'no such run')
+  // (Another account's conversation is the plain 404 with no further read; only a conversation that is gone looks for a keep: false marker.)
+  if (c.exists && c.get('uid') !== uid) throw new HttpsError('not-found', 'no such run')
+  if (!c.exists) throw await noSuchRun(db, uid, cid, tid)
   const tref = db.doc(`conversations/${cid}/turns/${tid}`)
   const t = await tref.get()
-  if (!t.exists) throw new HttpsError('not-found', 'no such run')
+  if (!t.exists) throw await noSuchRun(db, uid, cid, tid)
   const turn = t.data() as Turn
   // The answer needs the respond events; the audit trail is every event.
   const q = withEvents ? tref.collection('events') : tref.collection('events').where('step', '==', 'respond')
@@ -494,11 +508,17 @@ export async function startAsk(
   ask: FrontAsk,
   d: StartDeps,
   starting: () => void = () => {},
-  o: { programsOn?: boolean; front?: boolean; imagesOn?: boolean; fetchFn?: ImageFetch; blobs?: Blobs; confirmed?: ReadonlySet<Sub>; /** §15.20 images already in hand (a video's contact sheets, made here): not fetched from links, and checked as fetched ones are. */ fetched?: FetchedImage[]; /** §15.20 a video's contact sheets: only these plans, in this order. */ only?: readonly Sub[]; /** §15.20 a video ask's `avoid`: these plans are left out. */ avoid?: readonly Sub[]; /** §15.20 the contact sheets after a Google content refusal: Hermes is asked at backuppick.ts's model. */ backup?: boolean; /** §15.20 a video's contact sheets: the plans not counted now, and why, are kept on the turn (`leftOut`), so the job can say why a plan was not asked. */ noteOut?: boolean } = {},
+  o: { programsOn?: boolean; front?: boolean; imagesOn?: boolean; /** §15.28 A ASK_NO_TOOLS (tests pass their own). */ noToolsOn?: boolean; /** §15.28 B ASK_KEEP (tests pass their own). */ keepOn?: boolean; fetchFn?: ImageFetch; blobs?: Blobs; confirmed?: ReadonlySet<Sub>; /** §15.20 images already in hand (a video's contact sheets, made here): not fetched from links, and checked as fetched ones are. */ fetched?: FetchedImage[]; /** §15.20 a video's contact sheets: only these plans, in this order. */ only?: readonly Sub[]; /** §15.20 a video ask's `avoid`: these plans are left out. */ avoid?: readonly Sub[]; /** §15.20 the contact sheets after a Google content refusal: Hermes is asked at backuppick.ts's model. */ backup?: boolean; /** §15.20 a video's contact sheets: the plans not counted now, and why, are kept on the turn (`leftOut`), so the job can say why a plan was not asked. */ noteOut?: boolean } = {},
 ): Promise<{ cid: string; tid: string }> {
   const { uid } = who
   const front = o.front ?? FRONT_DOOR
   const imagesOn = front && (o.imagesOn ?? ASK_IMAGES)
+  // §15.28 A a held ask started after the switch went off is refused, never sent with tools.
+  if (ask.tools && !(front && (o.noToolsOn ?? ASK_NO_TOOLS))) throw new HttpsError('invalid-argument', 'tools is not taken')
+  // §15.28 B the same for keep: false: a held ask started after the switch went off is refused, never run as one that is kept.
+  if (ask.keep === false && !(front && (o.keepOn ?? ASK_KEEP))) throw new HttpsError('invalid-argument', 'keep is not taken')
+  if (ask.keep === false && (ask.images?.length || o.fetched?.length)) throw new HttpsError('invalid-argument', 'keep false is for text asks; it is not taken with images')
+  if (ask.tools && (ask.images?.length || o.fetched?.length || ask.channel !== 'cli')) throw new HttpsError('invalid-argument', 'tools "none" is not taken with images or on the web channel')
   if ((ask.images?.length || o.fetched?.length) && !imagesOn) throw new HttpsError('invalid-argument', 'images are not taken')
   // §15.19 spend on_sub_only (named, or left out: the same): a `first` whose plan is not confirmed to cost nothing is refused in one line, before anything is fetched or started.
   const noSpend = front && asksNoSpend(ask.spend)
@@ -537,7 +557,7 @@ export async function startAsk(
   const models = await catalogOf(db)
   // §15.18 the surfaces the heartbeat refused only for a while (allowance out, or down), by site.
   const waiting = new Map<string, Waiting | undefined>()
-  const frontOpts: FrontOpts | undefined = front ? { ...(ask.privacy ? { privacy: ask.privacy } : {}), ...(need ? { images: need } : {}), ...(o.backup ? { backup: true as const } : {}) } : undefined
+  const frontOpts: FrontOpts | undefined = front ? { ...(ask.privacy ? { privacy: ask.privacy } : {}), ...(ask.tools ? { tools: ask.tools } : {}), ...(need ? { images: need } : {}), ...(o.backup ? { backup: true as const } : {}) } : undefined
   const skip = subsSkip(db, uid, {
     programs,
     alone: ask.panel === 1,
@@ -615,6 +635,9 @@ export async function startAsk(
     ...(ask.outputSchema ? { outputSchema: ask.outputSchema } : {}),
     ...(ask.first ? { first: ask.first } : {}),
     privacy: ask.privacy ?? 'may_train',
+    ...(ask.tools ? { tools: ask.tools } : {}),
+    // §15.28 B keep: false: the turn carries the flag (the pass deletes only when the marker and this agree), and the requestId record to flag when the run is deleted.
+    ...(ask.keep === false ? { keep: false as const, ...(ask.requestId ? { requestPath: requestPathOf(who.id, ask.requestId) } : {}) } : {}),
     urgency: ask.urgency ?? 'interactive',
     kind: 'text',
     channel: ask.channel,
@@ -700,6 +723,12 @@ export interface ApiDeps {
   front?: boolean
   /** §15.19 D ASK_IMAGES (tests pass their own): POST /v1/ask takes `images`. */
   images?: boolean
+  /** §15.28 A ASK_NO_TOOLS (tests pass their own): POST /v1/ask takes `tools: "none"`. */
+  noTools?: boolean
+  /** §15.28 B ASK_KEEP (tests pass their own): POST /v1/ask takes `keep: false`. */
+  keep?: boolean
+  /** §15.28 B the parts of a deletion (tests pass stand-ins: the store, the cancel). */
+  keepDeps?: () => KeepDeps
   /** §15.20 ASK_VIDEO (tests pass their own): POST /v1/ask takes kind video. */
   video?: boolean
   /** §15.20 the video job's parts (tests pass stubs: Google's fetch, the store, the key). */
@@ -832,6 +861,13 @@ async function handle(req: { method: string; path: string; route: string; header
     return textAsk(db, who, req, d, p, front)
   }
   if (route.name === 'askHeld') return { status: 200, body: await heldView(db, uid, route.id) }
+  // §15.28 B a keep: false ask taken back, in any state: the same account's key only; 200 when it is gone, 202 while it is being ended.
+  if (route.name === 'askDelete' || route.name === 'askHeldDelete') {
+    const kd = (d.keepDeps ?? keepDeps)()
+    const r = route.name === 'askDelete' ? await deleteRun(db, kd, uid, route.cid, route.tid) : await deleteHeld(db, kd, uid, route.id)
+    if (route.name === 'askDelete') p.run = { uid, cid: route.cid, tid: route.tid }
+    return { status: 'deleted' in r ? 200 : 202, body: r }
+  }
   if (route.name === 'askGet') {
     const wait = waitSeconds(req.query.wait, holdCap(p))
     // Another account's run is refused before holding the request open.
@@ -878,7 +914,7 @@ async function handle(req: { method: string; path: string; route: string; header
  */
 async function textAsk(db: Firestore, who: ApiCaller, req: { body: unknown; query: Record<string, unknown> }, d: ApiDeps, p: Progress, front: boolean, g?: GeneralAsk): Promise<Answer> {
   const { uid } = who
-  const ask = frontAskOf(g ? g.body : req.body, ASK_TAKES, 'POST /v1/ask', { on: front, payments: PAYMENTS_PROFILE, images: front && (d.images ?? ASK_IMAGES) })
+  const ask = frontAskOf(g ? g.body : req.body, ASK_TAKES, 'POST /v1/ask', { on: front, payments: PAYMENTS_PROFILE, images: front && (d.images ?? ASK_IMAGES), noTools: front && (d.noTools ?? ASK_NO_TOOLS), keep: front && (d.keep ?? ASK_KEEP) })
   if ('refuse' in ask) throw new HttpsError('invalid-argument', ask.refuse)
   const op = g ? undefined : await ownerPlans(db, d, uid)
   if (op?.listed) applyPlans('text', op.plans, ask)
@@ -892,7 +928,7 @@ async function textAsk(db: Firestore, who: ApiCaller, req: { body: unknown; quer
   }
   const body = (g ? g.body : req.body ?? {}) as Record<string, unknown>
   const wait = waitSeconds(body.wait ?? req.query.wait, holdCap(p))
-  const got = await frontStart(db, who, ask, (a) => (d.startAsk ?? ((db2, w, a2, dd, st) => startAsk(db2, w, a2, dd, st, { front })))(db, who, a, d, () => (p.starting = true)), front, d.warn)
+  const got = await frontStart(db, who, ask, (a) => (d.startAsk ?? ((db2, w, a2, dd, st) => startAsk(db2, w, a2, dd, st, { front, ...(d.noTools !== undefined ? { noToolsOn: d.noTools } : {}), ...(d.keep !== undefined ? { keepOn: d.keep } : {}) })))(db, who, a, d, () => (p.starting = true)), front, d.warn)
   if ('held' in got) return { status: 202, body: got.held }
   const { cid, tid } = got.run
   if (got.again) {
@@ -976,14 +1012,14 @@ async function pictureAsk(db: Firestore, who: ApiCaller, req: { body: unknown; q
 /** §15.27 a run read by GET /v1/ask: a picture's with a link to its file (the object's own read address, made when it has none, good while the file is kept), any other as readShape has it. */
 async function askShape(v: Record<string, unknown>, d: Pick<ApiDeps, 'blobs'>): Promise<Record<string, unknown>> {
   if (!isPictureRun(v)) return readShape(v)
-  const pic = v.finished === true ? pictureOf(v) : undefined
-  if (!pic) return pictureView(v, undefined)
+  const file = v.finished === true ? pictureOf(v) : undefined
+  if (!file) return pictureView(v, undefined)
   const blobs = d.blobs ?? storageBlobs()
   let link: { url: string } | 'gone' | undefined
   try {
-    if (!(await blobs.stat(pic.path))) link = 'gone'
+    if (!(await blobs.stat(file.path))) link = 'gone'
     else {
-      const url = (await blobs.readUrl?.(pic.path)) ?? (await blobs.grantRead?.(pic.path))?.url
+      const url = (await blobs.readUrl?.(file.path)) ?? (await blobs.grantRead?.(file.path))?.url
       if (url) link = { url }
     }
   } catch {

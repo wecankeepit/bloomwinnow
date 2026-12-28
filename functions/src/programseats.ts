@@ -105,6 +105,10 @@ const isDefault = (t: object) => (t as { default?: unknown }).default === true
 export const programDefaultTools = (catalog: SiteCatalog | undefined, route: string | undefined): string[] => toolsOf(catalog, route).filter(isDefault).map((t) => t.label)
 export const NO_TOOLS_AT_ALL: ReadonlySet<string> = new Set(['claude-code', 'opencode'])
 
+export const noToolsSurface = (catalog: SiteCatalog | undefined, route: string | undefined): boolean => !!catalog && isProgram(catalog) && listsNone(catalog, route)
+/** §15.28 A the words a surface is passed over in for such an ask. */
+export const noToolsWhy = (catalog: SiteCatalog | undefined, site?: string): string => `${surfaceName(catalog?.site ?? site ?? '', catalog?.label)} cannot run with its tools off, which this ask names`
+
 /** Whether the program's catalog lists the "no tools" word. */
 export const listsNone = (catalog: SiteCatalog | undefined, route: string | undefined): boolean => toolsOf(catalog, route).some((t) => t.label === NONE_TOOL)
 
@@ -138,7 +142,8 @@ export function programSeatProblem(seat: Pick<Peer, 'id' | 'root' | 'route' | 't
  * when the turn's grounding is on); on grade and synthesize none (`tools: []`), whatever the seat
  * carries. Nothing named means the program's own default (proposal §4).
  */
-export function programToolsFor(step: EventStep, seat: Pick<Peer, 'route' | 'tools'>, catalog: SiteCatalog | undefined, grounding: boolean, o: { reads?: string } = {}): string[] {
+export function programToolsFor(step: EventStep, seat: Pick<Peer, 'route' | 'tools'>, catalog: SiteCatalog | undefined, grounding: boolean, o: { reads?: string; /** §15.28 A the ask names no tools at all: `none` on every step, whatever the seat names or grounding adds. */ none?: true } = {}): string[] {
+  if (o.none) return [NONE_TOOL]
   const tools = toolsOf(catalog, seat.route)
   if (o.reads && READS_BY_PATH.has(o.reads)) {
     const base = step === 'respond' ? programToolsFor(step, seat, catalog, grounding) : []
@@ -180,9 +185,11 @@ export function programBody(o: {
   grounding: boolean
   /** §15.19 D an ask's images ride on this request: its tools are never `none` where the program must read them. */
   images?: boolean
+  /** §15.28 A the ask names `tools: "none"`: `none` on every step. */
+  none?: true
 }): RequestBody {
   const implicit = (modeOf(o.catalog, o.mode) as { implicit?: unknown } | undefined)?.implicit === true
-  const tools = programToolsFor(o.step, o.seat, o.catalog, o.grounding, o.images && o.files?.length ? { reads: o.site } : {})
+  const tools = programToolsFor(o.step, o.seat, o.catalog, o.grounding, { ...(o.images && o.files?.length ? { reads: o.site } : {}), ...(o.none ? { none: true as const } : {}) })
   const none = tools.length === 1 && tools[0] === NONE_TOOL
   const body: RequestBody = {
     site: o.site,

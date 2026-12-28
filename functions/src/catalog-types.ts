@@ -17,6 +17,8 @@ export interface ModelEntry {
   name: string
   /** Artificial Analysis intelligence index, borrowed from the paid twin for :free ids. */
   iq?: number
+  /** The day of the last score, when Artificial Analysis no longer scores a free model and `iq` is kept from before. */
+  iqAsOf?: string
   /** Artificial Analysis median output tokens/s (paid models only; free speed is measured). */
   speed?: number
   /** OpenRouter price per 1M tokens, blended 3:1 prompt:completion. */
@@ -32,6 +34,7 @@ export interface ModelEntry {
   released?: string
   /** Artificial Analysis slug the IQ came from. */
   aa?: string
+  aaName?: string
   /** Weekly OpenRouter tokens from the public rankings, when in the top 50. */
   usage?: number
   /** Live-call validation. */

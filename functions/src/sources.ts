@@ -310,10 +310,10 @@ export const FREE_IDS: Record<Exclude<HostId, 'openrouter.com' | 'kilo.ai'>, Hos
     { id: 'glm-4.6v-flash', tools: true, context: 128_000, in: ['image'] },
   ],
   'groq.com': [
-    { id: 'openai/gpt-oss-120b', tools: true, context: 131_072, rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 },
-    { id: 'openai/gpt-oss-20b', tools: true, context: 131_072, rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000 },
+    { id: 'openai/gpt-oss-120b', tools: true, context: 131_072, rpm: 10, rpd: 100, tpm: 8000, tpd: 200_000 },
+    { id: 'openai/gpt-oss-20b', tools: true, context: 131_072, rpm: 10, rpd: 100, tpm: 8000, tpd: 200_000 },
     // in: console.groq.com/docs/vision (image_url data URIs, 3 images per request).
-    { id: 'qwen/qwen3.8-27b', tools: true, context: 131_072, rpm: 30, rpd: 1000, tpm: 8000, tpd: 200_000, otpm: 1000, in: ['image'] },
+    { id: 'qwen/qwen3.8-27b', tools: true, context: 131_072, rpm: 10, rpd: 100, tpm: 8000, tpd: 200_000, otpm: 1000, in: ['image'] },
   ],
   'cloudflare.com': [
     { id: '@cf/openai/gpt-oss-120b', tools: true, context: 128_000 },
@@ -339,6 +339,72 @@ export const FREE_IDS: Record<Exclude<HostId, 'openrouter.com' | 'kilo.ai'>, Hos
     { id: 'Mistral-Small-3.2-24B-Instruct-2506', tools: true, context: 131_072 },
     { id: 'Qwen2.5-VL-72B-Instruct', tools: false, context: 32_768 },
   ],
+}
+
+export const LAST_SCORES: Record<string, { iq: number; asOf: string }> = Object.fromEntries(
+  Object.entries({
+    'z-ai/glm-5.3': 31.7, 'google/gemini-3.8-flash': 30.8, 'qwen/qwen3.8-27b': 20.1, 'nvidia/nemotron-3-ultra-550b-a55b': 11.8,
+    'google/gemini-3.5-flash-lite': 11.7, 'google/gemini-3.1-flash-lite': 6.2, 'nvidia/nemotron-3.5-lightning': 5.5, 'google/gemma-4-31b-it': 4.4,
+  }).map(([id, iq]) => [id, { iq, asOf: '2026-11-06' }]),
+)
+
+/** Google models that aren't a chat model of today by their name: other kinds of output, moving names, dated copies, and the generations before 3. */
+const NOT_CHAT = /image|tts|audio|live|embed|transcri|robotics|computer|research|veo|imagen|lyria|banana|omni|aqa|customtools|latest$|-\d{3}$|^gemini-(exp|[12][.-])/
+
+/** What Google answers a small question on the free key: it is free there, it isn't, or nothing to go by. */
+export function googleSays(status: number, body: string): { free?: boolean; rpd?: number } {
+  if (status === 200) return { free: true }
+  if (status !== 429) return {}
+  if (/limit: 0\b/.test(body)) return { free: false }
+  let rpd: number | undefined
+  try {
+    const details = (JSON.parse(body) as { error?: { details?: Array<{ violations?: Array<{ quotaId?: string; quotaValue?: string }> }> } }).error?.details ?? []
+    const day = details.flatMap((d) => d.violations ?? []).find((v) => /PerDay/i.test(v.quotaId ?? ''))
+    if (Number(day?.quotaValue) > 0) rpd = Number(day!.quotaValue)
+  } catch {
+    // no details to read
+  }
+  return { free: true, ...(rpd ? { rpd } : {}) }
+}
+
+/**
+ * Google's chat models that are free today and not in FREE_IDS: each one that Google lists is asked one tiny question on the free key. Its project has no billing, so Google refuses a
+ * paid-only model there with "limit: 0". Without one such refusal in the same round nothing shows that the project is still unbilled, and then none is added.
+ * `was`: the ones found before with their daily limit, for a night on which Google gives no clear answer.
+ */
+export async function newGoogleModels(key: string, was: ReadonlyMap<string, number | undefined> = new Map()): Promise<HostModel[]> {
+  const base = 'https://generativelanguage.googleapis.com/v1beta/models'
+  const headers = { 'x-goog-api-key': key, 'Content-Type': 'application/json' }
+  const listed = ((await getJson(`${base}?pageSize=1000`, headers)) as { models?: Array<{ name?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }> }).models ?? []
+  const known = new Set(FREE_IDS['aistudio.google.com'].map((m) => m.id))
+  const found: HostModel[] = []
+  const refused: string[] = []
+  /** With why, so that a model missing from the list can be explained from the log. */
+  const unclear: string[] = []
+  for (const m of listed) {
+    const id = (m.name ?? '').replace(/^models\//, '')
+    if (!/^(gemini|gemma)-/.test(id) || NOT_CHAT.test(id) || known.has(id) || !m.supportedGenerationMethods?.includes('generateContent')) continue
+    const ask = () => fetch(`${base}/${id}:generateContent`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Say OK.' }] }], generationConfig: { maxOutputTokens: 16 } }),
+      signal: AbortSignal.timeout(20_000),
+    }).then(async (r) => ({ status: String(r.status), ...googleSays(r.status, await r.text()) }), (e: Error) => ({ status: e.name, free: undefined, rpd: undefined }))
+    let says = await ask()
+    // Too busy for a moment, or no answer: once more.
+    if (says.free === undefined && !/^4/.test(says.status)) says = await ask()
+    if (says.free === undefined) unclear.push(`${id} (${says.status})`)
+    if (says.free === false) refused.push(id)
+    if (!(says.free ?? was.has(id))) continue
+    const rpd = says.rpd ?? was.get(id)
+    found.push({ id, tools: true, ...(m.inputTokenLimit ? { context: m.inputTokenLimit } : {}), ...(rpd ? { rpd } : {}), in: id.startsWith('gemma') ? ['image'] : GEMINI_IN })
+  }
+  console.log(`google free tier: also free ${found.map((m) => m.id).join(', ') || 'none'}; not free ${refused.join(', ') || 'none'}; no clear answer ${unclear.join(', ') || 'none'}`)
+  if (!refused.length) {
+    if (found.length) console.warn('google free tier: no model was refused, so nothing shows that the project has no billing; none added')
+    return []
+  }
+  return found
 }
 
 async function getJson(url: string, headers: Record<string, string>): Promise<unknown> {

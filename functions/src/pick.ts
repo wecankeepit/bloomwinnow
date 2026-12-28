@@ -111,23 +111,20 @@ export function rankUntested<T extends ModelEntry>(pool: T[]): T[] {
 /** Tool support on the model itself or on any of its free sources. */
 const toolsAnywhere = (x: ModelEntry) => x.tools || freeSources(x).some((s) => s.tools)
 
+/** How the days' answers of a model count: with its errors against it, and three good answers given in advance, so that one error doesn't halve a model hardly tried. */
+const answerRate = (x: ModelEntry) => ((x.live?.okAnswers ?? 0) + 3) / ((x.live?.okAnswers ?? 0) + (x.live?.errors ?? 0) + 3)
+
 /**
- * @free order (§10.2): free-anywhere models by AA index (unscored last), then more
- * admitted free sources, then live reliability as the final tie-break (bad last, then more
- * ok answers): our own log is a thin signal.
+ * What a free model is worth to a visitor: how good it is (the index; 0.4 for one that was never scored) times how often it really answered in the last 7 days. So a strong model that
+ * gives few answers a day is tried first until it is used up, and then makes room.
  */
-export function rankFreeAnywhere<T extends ModelEntry>(pool: T[]): T[] {
-  const bad = (x: ModelEntry) => Number(reliability(x) === 'bad')
-  return pool
-    .filter(freeAnywhere)
-    .sort(
-      (a, b) =>
-        (b.iq ?? -1) - (a.iq ?? -1) ||
-        freeSources(b).length - freeSources(a).length ||
-        bad(a) - bad(b) ||
-        okAnswers(b) - okAnswers(a),
-    )
-}
+export const worth = (x: ModelEntry): number => (x.iq != null ? 0.5 + Math.min(x.iq, 100) / 100 : 0.4) * answerRate(x)
+
+/** Best worth first, then more ok answers, then more admitted free sources. */
+export const byWorth = (a: ModelEntry, b: ModelEntry): number => worth(b) - worth(a) || okAnswers(b) - okAnswers(a) || freeSources(b).length - freeSources(a).length
+
+/** @free order (§10.2): free-anywhere models by what they are worth (`worth`). */
+export const rankFreeAnywhere = <T extends ModelEntry>(pool: T[]): T[] => pool.filter(freeAnywhere).sort(byWorth)
 
 /** Evidence floor for live rates: fewer recorded calls than this say nothing. */
 export const LIVE_MIN_CALLS = 4

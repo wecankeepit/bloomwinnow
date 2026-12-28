@@ -2,7 +2,8 @@ import { DEFAULT_SUBS, nextCandidate } from './subfallback.js'
 import { providerOf, type Sub } from './subseats.js'
 import { DRIVER, PROGRAM_KIND, SURFACE_ALLOWANCE, SURFACE_DRIVER, driverLine, surfaceName, surfaceOf, type HeartbeatSeat, type SiteCatalog } from './bridgeseats.js'
 import { HARNESS_DEFAULT } from './harnessdefault.js'
-import { FRONT_FIELDS, frontFieldsOf, schemaCheck, type FrontFields } from './frontdoor.js'
+import { keptReport } from './keptreport.js'
+import { FRONT_FIELDS, KEEP_NOTE, frontFieldsOf, schemaCheck, type FrontFields } from './frontdoor.js'
 import { imagesOf, type ImageRef } from './askimages.js'
 import type { GeneralMark } from './generalask.js'
 
@@ -48,6 +49,10 @@ export function simpleAskOf(raw: unknown, takes: readonly string[], where: strin
 /** §15.19 a simple ask with the front door's fields (each optional; none while FRONT_DOOR is off). */
 export type FrontAsk = SimpleAsk & FrontFields & {
   images?: ImageRef[]
+  /** §15.28 A `tools: "none"` (ASK_NO_TOOLS): every request of the ask carries no tools at all. */
+  tools?: 'none'
+  /** §15.28 B `keep: false` (ASK_KEEP): bloomwinnow deletes its own storage of the run after it. Absent: kept as usual. */
+  keep?: false
   /** §15.22 `need.crowd: "synthesize"`: the panel is as many of the plans as can take a seat, up to this (at least 2, or refused in words); `panel` is then this ceiling. */
   crowdMax?: number
   plans?: readonly Sub[]
@@ -59,11 +64,11 @@ export type FrontAsk = SimpleAsk & FrontFields & {
  * §15.19 the simple ask's inputs and, while the front door is on (`on`: FRONT_DOOR), its fields; while
  * off they are unknown fields, refused by name as §15.18 refuses any. `payments`: PAYMENTS_PROFILE.
  */
-export function frontAskOf(raw: unknown, takes: readonly string[], where: string, o: { on: boolean; payments: boolean; images?: boolean }): FrontAsk | Refuse {
+export function frontAskOf(raw: unknown, takes: readonly string[], where: string, o: { on: boolean; payments: boolean; images?: boolean; noTools?: boolean; keep?: boolean }): FrontAsk | Refuse {
   if (!o.on) return simpleAskOf(raw, takes, where)
   const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   // §15.19 D `images` is one more front-door field only while ASK_IMAGES is on.
-  const fields: readonly string[] = o.images ? [...FRONT_FIELDS, 'images'] : FRONT_FIELDS
+  const fields: readonly string[] = [...FRONT_FIELDS, ...(o.images ? ['images'] : []), ...(o.noTools ? ['tools'] : []), ...(o.keep ? ['keep'] : [])]
   const all = [...takes, ...fields]
   const base: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(a)) if (!fields.includes(k)) base[k] = v
@@ -73,7 +78,25 @@ export function frontAskOf(raw: unknown, takes: readonly string[], where: string
   if ('refuse' in s) return s
   const f = frontFieldsOf(a, { payments: o.payments })
   if ('refuse' in f) return f
-  if (!o.images || a.images === undefined || a.images === null) return { ...s, ...f }
+  // §15.28 A `tools: "none"`: the one value taken; never with images (a program opens a still with its own read tool), never on the web channel.
+  let tools: { tools?: 'none' } = {}
+  // Present is present: a null (a caller's empty variable) is refused here, never read as absent, which would run the ask with tools.
+  if (a.tools !== undefined) {
+    if (a.tools !== 'none') return { refuse: 'tools is "none" (the only value taken): the ask runs with no tools at all; leave it out for the program\'s own tools' }
+    if (a.images !== undefined && a.images !== null) return { refuse: 'tools "none" is not taken with images: a program opens a still with its own read tool' }
+    if (s.channel !== 'cli') return { refuse: 'tools "none" is for the cli channel (the owner\'s programs); a web site cannot be asked to run with no tools' }
+    tools = { tools: 'none' }
+  }
+  // §15.28 B `keep: false`: false is the only value that changes anything; true is the default and means nothing; present is present (null refused). Text asks only: never with images.
+  let keep: { keep?: false } = {}
+  if (a.keep !== undefined) {
+    if (a.keep !== false && a.keep !== true) return { refuse: 'keep is false (bloomwinnow deletes its own storage of the run an hour after it finishes) or true (the default); leave it out to keep the run as usual' }
+    if (a.keep === false) {
+      if (a.images !== undefined && a.images !== null) return { refuse: 'keep false is for text asks; it is not taken with images' }
+      keep = { keep: false }
+    }
+  }
+  if (!o.images || a.images === undefined || a.images === null) return { ...s, ...f, ...tools, ...keep }
   const im = imagesOf(a.images)
   if ('refuse' in im) return im
   // A held batch ask would keep the caller's signed links in a document for hours, and they would have lapsed by its start.
@@ -335,6 +358,10 @@ export function simpleView(view: View) {
   const id = String(view.id ?? `${view.cid}/${view.tid}`)
   // §15.19 an ask that named an outputSchema (kept on the turn's `api.ask`): the answer checked against it, once finished.
   const schema = (view.api as { ask?: { outputSchema?: unknown } } | undefined)?.ask?.outputSchema
+  // §15.28 A the ask ran with no tools at all: said in the answer, read from the turn, so a caller can check it.
+  const noTools = (view.api as { ask?: { tools?: unknown } } | undefined)?.ask?.tools === 'none'
+  // §15.28 B the run was asked with keep: false: said in the answer, with what that covers and what it does not.
+  const keepFalse = (view.api as { ask?: { keep?: unknown } } | undefined)?.ask?.keep === false
   const checked = typeof schema === 'string' && view.finished === true && out?.text ? schemaCheck(out.text, schema) : undefined
   return {
     run_id: id,
@@ -349,6 +376,8 @@ export function simpleView(view: View) {
     ...(usage ? { usage } : {}),
     ...(spent.length ? { reason: 'allowance' as const, ...(until ? { until } : {}) } : {}),
     ...(checked ?? {}),
+    ...(noTools ? { tools: 'none' as const } : {}),
+    ...(keepFalse ? { keep: false as const, keepNote: KEEP_NOTE, keptReport: keptReport(events) } : {}),
     errors,
   }
 }

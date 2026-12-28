@@ -1,4 +1,4 @@
-import { clip } from '../lib.mjs'
+import { clip } from '../clip.mjs'
 
 /** The switch cline reads before updating itself; set on every cline process we start. */
 export const NO_AUTO_UPDATE = { CLINE_NO_AUTO_UPDATE: '1' }

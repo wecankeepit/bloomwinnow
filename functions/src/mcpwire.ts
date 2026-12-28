@@ -10,7 +10,8 @@ import { schemeEverywhereOn } from './ownerplans.js'
 import { DEFAULT_SUBS, SURFACES, type Surface } from './subfallback.js'
 import { PRIORITY_LINE, SUBS, WEB_SUBS, priorityOk, type Sub } from './subseats.js'
 import { CHANNELS, DEFAULT_CHANNEL, DEFAULT_PANEL, frontAskOf, seatLines, simpleView, type FrontAsk } from './simpleask.js'
-import { FRONT_FIELDS, PRIVACIES, URGENCIES } from './frontdoor.js'
+import { keptLines, type KeptEntry } from './keptreport.js'
+import { FRONT_FIELDS, KEEP_NOTE, PRIVACIES, URGENCIES } from './frontdoor.js'
 import { IMAGES_MAX } from './askimages.js'
 import { AUDIO_MIMES, AUDIO_PART_MAX_S, AUDIO_WHY_MAX } from './audio.js'
 import { VIDEO_AVOID_PLANS } from './video.js'
@@ -95,6 +96,16 @@ const frontSchema = {
   outputSchema: { type: 'object', description: 'A JSON Schema the answer should match: the model is asked for JSON only, and the result says schemaOk (checked: type, properties, required, items, enum). No automatic retry.' },
   urgency: { type: 'string', enum: [...URGENCIES], description: 'interactive (default): refused at once when every plan is out for a while. batch: held and started at the reset or in spare allowance; you get held: true and ask_id.' },
   privacy: { type: 'string', enum: [...PRIVACIES], description: 'may_train (default) or no_train (only surfaces whose catalog says they do not train on what they are sent).' },
+} as const
+
+/** §15.28 A `tools` on `ask`, listed only while ASK_NO_TOOLS is on. */
+const noToolsSchema = {
+  tools: { type: 'string', enum: ['none'], description: 'The simple ask: "none" runs the ask with the program\'s tools off (no web; Codex keeps a shell that can only read), on Codex, Claude Code or OpenCode; a plan that cannot is passed over, and `first` naming one is refused. For a step that needs no tools, such as sorting text you give it. Not with images or channel web. Leave it out for the program\'s own tools, which most questions do better with.' },
+} as const
+
+/** §15.28 B `keep` on `ask`, listed only while ASK_KEEP is on. */
+const keepSchema = {
+  keep: { type: 'boolean', description: `The simple ask: false deletes bloomwinnow's own storage of the run (the conversation, its turns, events and files, its bridge requests) an hour after it finishes, or at once on DELETE /v1/ask/{cid}/{tid}; read the answer before then. ${KEEP_NOTE} Text asks only (not with images); no follow-up turn takes a conversation asked this way. Leave it out (or true) to keep the run as usual.` },
 } as const
 
 /** §15.19 D stills: `images` on `ask`, listed only while ASK_IMAGES is on. */
@@ -211,7 +222,7 @@ const waitSchema = (base: McpBase, dflt: number) => ({
 })
 
 /** The tools as tools/list gives them; the descriptions say what each costs and how long it takes. */
-export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean; images?: boolean; video?: boolean; videoSub?: boolean; audio?: boolean; general?: boolean }) {
+export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean; images?: boolean; video?: boolean; videoSub?: boolean; audio?: boolean; general?: boolean; noTools?: boolean; keep?: boolean }) {
   const fallbackLine = o.fallback
     ? `subs: leave it out (or send "default") for ${ownerOrder()} (nous is Hermes Agent, opencode is OpenCode Go); or list the providers to try, in order. If one plan's allowance is used up, the next is tried, never anything off their subscriptions. surface: program (command-line programs on your bridge), web (chat sites) or either (default; a provider's program first).`
     : `Fallback across subscriptions is switched off now: subs names one of ${WEB_ORDER.join(', ')} (a web chat site), and leaving it out means ${firstWeb()}, the first web subscription in the owner's order ${ORDER}. surface may be web or either.`
@@ -242,6 +253,8 @@ export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean;
           channel: channelSchema({ video: !!(o.front && o.video), videoSub: !!o.videoSub, audio: !!(o.front && o.audio) }),
           ...(o.front ? frontSchema : {}),
           ...(o.front && o.images ? imagesSchema : {}),
+          ...(o.front && o.noTools ? noToolsSchema : {}),
+          ...(o.front && o.keep ? keepSchema : {}),
           ...(o.front && o.video ? videoSchema : {}),
           ...(o.front && o.audio ? { kind: audioKind({ video: !!o.video }), ...audioSchema, ...(o.video ? {} : audioPaidSchema) } : {}),
           ...(o.front && o.video && o.videoSub ? { video: { ...videoSchema.video, properties: { ...videoSchema.video.properties, transcript: transcriptSchema } }, ...videoSubSchema, retryOf: retryOfSchema(!!(o.front && o.audio)) } : {}),
@@ -326,19 +339,19 @@ export function waitOf(v: unknown, dflt: number, base: McpBase): number | Refuse
 export const SIMPLE_ARGS = ['panel', 'level', 'channel'] as const
 const OLD_ARGS = ['subs', 'surface', 'priority', 'thinking'] as const
 
-export function askBody(raw: unknown, fallback: boolean, front = false, images = false): { body: { prompt: string; council: Record<string, unknown> }; note?: string } | { simple: FrontAsk } | Refuse {
+export function askBody(raw: unknown, fallback: boolean, front = false, images = false, noTools = false, keep = false): { body: { prompt: string; council: Record<string, unknown> }; note?: string } | { simple: FrontAsk } | Refuse {
   const a = obj(raw)
   // §15.19 while the front door is on, its fields too (`spend` is taken and refused in words, as POST /v1/ask does).
-  const simpleArgs: readonly string[] = front ? [...SIMPLE_ARGS, ...FRONT_FIELDS, ...(images ? ['images'] : [])] : SIMPLE_ARGS
+  const simpleArgs: readonly string[] = front ? [...SIMPLE_ARGS, ...FRONT_FIELDS, ...(images ? ['images'] : []), ...(noTools ? ['tools'] : []), ...(keep ? ['keep'] : [])] : SIMPLE_ARGS
   const extra = unknownArgs('ask', a, ['prompt', 'subs', 'surface', 'priority', 'thinking', ...simpleArgs, 'wait_seconds'])
   if (extra) return { refuse: extra }
-  const given = (k: string) => a[k] !== undefined && a[k] !== null
+  const given = (k: string) => (k === 'tools' || k === 'keep' ? a[k] !== undefined : a[k] !== undefined && a[k] !== null)
   if (simpleArgs.some(given) || !OLD_ARGS.some(given)) {
     const mixed = OLD_ARGS.filter(given)
     if (mixed.length) return { refuse: `ask takes ${front ? `${simpleArgs.join(', ')} (the simple ask)` : 'panel, level and channel (the simple ask)'} or subs, surface, priority and thinking; not both (${[...simpleArgs.filter(given), ...mixed].join(', ')} were given)` }
     const { wait_seconds: _w, ...rest } = a
     return (() => {
-      const s = frontAskOf(rest, ['prompt', ...SIMPLE_ARGS], 'ask', { on: front, payments: PAYMENTS_PROFILE, images: front && images })
+      const s = frontAskOf(rest, ['prompt', ...SIMPLE_ARGS], 'ask', { on: front, payments: PAYMENTS_PROFILE, images: front && images, noTools: front && noTools, keep: front && keep })
       return 'refuse' in s ? s : { simple: s }
     })()
   }
@@ -488,7 +501,7 @@ export function simpleAskResult(view: View, o: { waited: number; cutTo?: number 
   const v = simpleView(view)
   if (view.finished !== true) return { ...notYet(view, o), structuredContent: v }
   if (!v.answer) return { ...noAnswer(view), structuredContent: v }
-  const meta = [...seatLines(v), `${v.from === 'synthesis' ? `synthesis by ${v.writer}; ` : ''}run ${v.run_id}`]
+  const meta = [...seatLines(v), `${v.from === 'synthesis' ? `synthesis by ${v.writer}; ` : ''}run ${v.run_id}`, ...('keptReport' in v ? ['keep: false.', ...keptLines(v.keptReport as KeptEntry[])] : [])]
   return { content: [{ type: 'text', text: v.answer }, { type: 'text', text: meta.join('\n') }], structuredContent: v }
 }
 

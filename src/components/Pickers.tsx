@@ -6,7 +6,7 @@ import { SECRET_LABEL, canonicalRootId, findRoot, findRoute, findSecret, freeSou
 import type { Connects } from './SecretsSettings'
 import { loadProviderModels } from '../hooks/useProviderModels'
 import { HARNESS_GROUPS, currentRow, harnessRows, secretaryRows, type HarnessEntry } from '../council/harnesses'
-import { inEea } from '../hooks/useConversation'
+import { inEurope } from '../lib/region'
 import type { Grounding } from '../council/grounding'
 import { answersOnlyModel, mediaOut, mediaSections } from '../council/artifacts'
 import { AA_ATTRIBUTION, CATEGORY_LABEL, ROOT_HOST, chatWire, isMediaModel, isMediaRoot, mediaPicks, mediaRootOf, scoreText, unitPriceText } from '../council/media'
@@ -61,7 +61,7 @@ interface Base {
  * (docs/harness-registry.md §2). Stays open when the pick needs a key.
  */
 export function HarnessPicker({ anchor, peer, evaluation, deps, onClose }: Base & { evaluation: Evaluation }) {
-  const all = harnessRows(deps.harnesses, deps.secrets, deps.catalog, { eea: inEea(), subscriptions: deps.subscriptions })
+  const all = harnessRows(deps.harnesses, deps.secrets, deps.catalog, { eea: inEurope(), subscriptions: deps.subscriptions })
   // startTurn refuses a bridge seat as secretary: its bridge rows are listed gray with that reason.
   const rows = peer.role === 'secretary' ? secretaryRows(all) : all
   const current = currentRow(rows, peer)

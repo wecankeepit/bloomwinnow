@@ -10,6 +10,7 @@
  * Pairs go by model score first, then harness preference, at most AUTO_MAX_PAIRS, at most AUTO_MODELS_PER_HARNESS models on one harness. Ranking from outcomes is a later build.
  */
 import type { ModelEntry } from './catalog-types.js'
+import { worth } from './pick.js'
 import { RUNNER_KEY_ONLY } from './runner-wires.js'
 
 /** The root a site's seat is sent as; the server replaces it at run start (never stored on a turn as sent). */
@@ -41,11 +42,11 @@ export interface AutoRecord {
 
 const usable = (e: ModelEntry): boolean => e.free && e.tools && e.alive !== false && !e.router && typeof e.iq === 'number' && e.id.endsWith(':free')
 
-/** The models the order draws on: usable ones, best score first (ties by id, so the order is stable). */
+/** The models the order draws on: usable ones, best worth first (pick.ts: the score and how often it answered; ties by id, so the order is stable). */
 export const autoModels = (models: readonly ModelEntry[]): string[] =>
   models
     .filter(usable)
-    .sort((a, b) => b.iq! - a.iq! || (a.id < b.id ? -1 : 1))
+    .sort((a, b) => worth(b) - worth(a) || (a.id < b.id ? -1 : 1))
     .map((m) => m.id)
 
 /** The order of pairs for a catalog. `harnesses` defaults to HARNESS_PREFERENCE without a key-only one; empty when no model or harness is usable. */

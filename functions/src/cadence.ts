@@ -62,7 +62,7 @@ export const GRADES_IN_LINE = 'not waited for: enough seats had graded'
 /** How long the graders still at work get after the second one is done, as long as the two took but within these, and after the first. */
 export const GRADE_GRACE_MS = 5_000
 export const GRADE_GRACE_MOST_MS = 10_000
-export const LONE_GRADE_GRACE_MS = 40_000
+export const LONE_GRADE_GRACE_MS = 20_000
 
 export async function enoughGrades(batches: Array<Promise<{ grader: string; grades: unknown[] }>>, end: () => void, graceMs = GRADE_GRACE_MS, loneMs = LONE_GRADE_GRACE_MS): Promise<void> {
   const began = Date.now()
@@ -86,10 +86,13 @@ export async function enoughGrades(batches: Array<Promise<{ grader: string; grad
 
 export const ANSWER_GRACE_MS = 6_000
 
+/** What they get while only one has answered. */
+export const LONE_ANSWER_GRACE_MS = 40_000
+
 /** What the event of a seat nobody waited for says. */
 export const ANSWERS_IN_LINE = 'not waited for: enough seats had answered'
 
-export function enoughAnswers(end: () => void, graceMs = ANSWER_GRACE_MS, loneMs = LONE_GRADE_GRACE_MS): { answered: () => void; over: () => void } {
+export function enoughAnswers(end: () => void, graceMs = ANSWER_GRACE_MS, loneMs = LONE_ANSWER_GRACE_MS): { answered: () => void; over: () => void } {
   const began = Date.now()
   let n = 0
   const timers: NodeJS.Timeout[] = []

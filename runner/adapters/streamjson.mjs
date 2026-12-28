@@ -3,7 +3,7 @@
  * others): one JSON object per line, `assistant` messages with text / thinking / tool_use
  * blocks, `user` messages carrying tool_result blocks, and a final `result`.
  */
-import { clip } from '../lib.mjs'
+import { clip } from '../clip.mjs'
 
 const resultText = (c) =>
   typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p?.text ?? (p?.type === 'image' ? '[image]' : ''))).join('') : JSON.stringify(c ?? '')

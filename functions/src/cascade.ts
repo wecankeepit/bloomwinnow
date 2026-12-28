@@ -304,7 +304,11 @@ export interface Rankable {
   alive?: boolean
   /** Tokens a second, when the daily check last ran it. */
   measuredSpeed?: number
+  live?: { okAnswers: number; errors: number }
 }
+
+/** Most of its answers of the last days failed: at least 4 did, and more than half of all. */
+const mostlyFails = (e: Rankable) => !!e.live && e.live.errors >= 4 && e.live.errors > e.live.okAnswers
 
 export const SLOW_TOKENS = 15
 
@@ -325,7 +329,9 @@ export function chooseSubstitute<T extends Rankable>(
   const at = ranked.findIndex((e) => e.id === current)
   const score = (e: Rankable) => e.iq ?? -1
   const ties = at > 0 ? ranked.slice(0, at).filter((e) => score(e) === score(ranked[at]!)) : []
-  for (const e of [...ranked.slice(at + 1), ...ties]) if (!exclude.has(e.id) && usable(e)) return e
+  const next = [...ranked.slice(at + 1), ...ties]
+  // One that mostly fails is asked when no other will do: every failed ask is time a visitor waits.
+  for (const e of [...next.filter((x) => !mostlyFails(x)), ...next.filter(mostlyFails)]) if (!exclude.has(e.id) && usable(e)) return e
   return undefined
 }
 

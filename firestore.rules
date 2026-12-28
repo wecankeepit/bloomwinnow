@@ -31,6 +31,10 @@ service cloud.firestore {
     match /makeMonths/{id} {
       allow read, write: if false;
     }
+    // §15.28 B the markers of keep: false runs and held asks (who, which run, when to delete): Functions only.
+    match /keepRuns/{id} {
+      allow read, write: if false;
+    }
     // §15.23 the paid lane's counters, its open calls and the buckets its spend rows are rolled from: Functions only.
     match /paidCounters/{id} {
       allow read, write: if false;

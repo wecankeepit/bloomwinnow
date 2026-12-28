@@ -5,7 +5,7 @@
  * a fallback for invalid JSON escapes. Adapted to TEMPLATE_BASELINE_v2's fields:
  * {response, favorable_rationale, unfavorable_rationale, judgment}.
  */
-import { JUDGMENT_SENTENCES } from './prompts.js'
+import { JUDGMENT_SENTENCES } from './instructions.js'
 import type { GateKind, Grade } from './run-types.js'
 
 export interface Judgment {

@@ -1,0 +1,72 @@
+/**
+ * Which harness and which free models do a job in the visitor's browser (run contract §19). This page only knows which harnesses it can run; bloomwinnow's ranking
+ * (functions/src/workrank.ts) says which one goes first, and with which models.
+ */
+import pi, { type Adapter } from '../../runner/adapters/pi.mjs'
+import type { Turn } from './council'
+import type { Job } from './protocol'
+import { KILO, WORK, type Relay, type Served } from './relay'
+
+/** A harness that runs in BrowserPod as published: Node programs without native parts. The runner's own adapter says how it is started and read. */
+export interface BrowserHarness {
+  adapter: Adapter
+  /** The program inside its npm package. */
+  bin: string
+  /** Its own settings file for a tool server (MCP) that searches the web. */
+  tools: (url: string) => { path: string; content: string }
+}
+export const BROWSER_HARNESSES: readonly BrowserHarness[] = [
+  {
+    adapter: pi,
+    bin: 'dist/bundle/cli.js',
+    tools: (url) => ({ path: '.pi/agent/mcp.json', content: JSON.stringify({ mcpServers: { web: { url, exposure: 'direct', timeout: 20, description: 'Searches the web and reads pages' } } }) }),
+  },
+]
+
+export const tarballOf = ({ adapter: a }: BrowserHarness): string => `https://registry.npmjs.org/${a.cli}/-/${a.cli.split('/').pop()}-${a.version}.tgz`
+
+export interface Pair {
+  harness: string
+  place: 'kilo' | 'ours'
+  model: string
+  /** The catalog's name of the model. */
+  name?: string
+}
+export interface Plan {
+  harness: BrowserHarness
+  models: Served[]
+}
+
+/** The first harness this page has, with its models in the ranking's order. bloomwinnow's own need a ticket. */
+export function planOf(pairs: readonly Pair[], ticket: string | undefined): Plan | undefined {
+  const open = pairs.filter((p) => p.place === 'kilo' || (p.place === 'ours' && ticket))
+  const harness = open.map((p) => BROWSER_HARNESSES.find((h) => h.adapter.id === p.harness)).find((h) => !!h)
+  if (!harness) return undefined
+  return { harness, models: open.filter((p) => p.harness === harness.adapter.id).map((p) => (p.place === 'kilo' ? { at: KILO, model: p.model, name: p.name } : { at: `${WORK}/chat`, model: p.model, name: p.name, ticket: ticket! })) }
+}
+
+export async function readPlan(job: Job, ticket: string | undefined): Promise<Plan | undefined> {
+  const r = await fetch(`${WORK}/plan?job=${job}&harnesses=${BROWSER_HARNESSES.map((h) => h.adapter.id).join()}`)
+  if (!r.ok) throw new Error(`bloomwinnow did not say which AI to use (${r.status})`)
+  return planOf(((await r.json()) as { pairs: Pair[] }).pairs, ticket)
+}
+
+/** A finished run whose result can still be counted. */
+export interface Ran {
+  ticket: string
+  job: Job
+  pair: Pair
+}
+/** Only a run by one model says something about that model. */
+export function ranOf(job: Job, harness: BrowserHarness, r: Relay, ticket: string | undefined): Ran | undefined {
+  const [by] = r.answered
+  if (!ticket || r.answered.length !== 1 || !by) return undefined
+  return { ticket, job, pair: pairOf(harness, by) }
+}
+const pairOf = (harness: BrowserHarness, by: Served): Pair => ({ harness: harness.adapter.id, place: by.ticket ? 'ours' : 'kilo', model: by.model })
+const say = (ticket: string, outcome: object): Promise<unknown> =>
+  fetch(`${WORK}/outcome`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ticket}` }, body: JSON.stringify(outcome) }).catch(() => undefined)
+export const tell = ({ ticket, job, pair }: Ran, good: boolean): Promise<unknown> => say(ticket, { job, ...pair, good })
+/** How the AIs of a council did, so that the next one seats those that are good and quick enough. */
+export const tellAll = (ticket: string, harness: BrowserHarness, turns: readonly Turn[]): Promise<unknown> =>
+  say(ticket, { job: 'council', runs: turns.map(({ model, good }) => ({ ...pairOf(harness, model), good })) })

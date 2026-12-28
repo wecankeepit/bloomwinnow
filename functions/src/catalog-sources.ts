@@ -20,6 +20,7 @@ export interface CatalogEntry {
   name: string
   iq?: number
   aa?: string
+  aaName?: string
   aaSlug?: string
   price: number
   free: boolean
@@ -44,7 +45,7 @@ export interface AttachOptions {
   /** An OpenRouter id in the catalog for a canonical vendor/name, by the catalog's name matching. */
   findOR: (canonical: string) => string | undefined
   /** Artificial Analysis score for a canonical vendor/name, by the catalog's name matching. */
-  scoreFor: (canonical: string) => { iq: number; aa: string } | undefined
+  scoreFor: (canonical: string) => { iq: number; aa: string; aaName?: string } | undefined
 }
 
 
@@ -170,7 +171,7 @@ export function attachSources<E extends CatalogEntry>(
             id: bare,
             vendor: vendor ?? list.host,
             name,
-            ...(score ? { iq: score.iq, aa: score.aa, aaSlug: score.aa } : {}),
+            ...(score ? { iq: score.iq, aa: score.aa, aaSlug: score.aa, ...(score.aaName ? { aaName: score.aaName } : {}) } : {}),
             price: 0,
             free: true,
             tools: m.tools,

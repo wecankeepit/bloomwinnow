@@ -3,7 +3,7 @@ import { logger } from 'firebase-functions'
 import { HttpsError } from 'firebase-functions/v2/https'
 import { API_ACTING } from './acting.js'
 import { frontStart, generalScheme, generalWorld, ownerPlans, readRun, readShape, startAsk, startRun, waitFor, waitOfError } from './api.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, VIDEO_SUB } from './frontdoor.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, VIDEO_SUB } from './frontdoor.js'
 import { heldView } from './frontstore.js'
 import { callerOf, shortId, withKeyActing, withKeyRun, type ApiCaller } from './apikeys.js'
 import { READ_MARGIN_MS } from './apiview.js'
@@ -70,6 +70,10 @@ export interface McpDeps {
   front?: boolean
   /** §15.19 D ASK_IMAGES (tests pass their own): `ask` lists and takes `images` (only with the front door on). */
   images?: boolean
+  /** §15.28 A ASK_NO_TOOLS (tests pass their own): `ask` lists and takes `tools: "none"` (only with the front door on). */
+  noTools?: boolean
+  /** §15.28 B ASK_KEEP (tests pass their own): `ask` lists and takes `keep` (only with the front door on). */
+  keep?: boolean
   /** §15.20 ASK_VIDEO (tests pass their own): `ask` takes kind video, `get_run` video_id. */
   video?: boolean
   /** §15.20 VIDEO_SUB (tests pass their own): a video ask's `channel` may be a list. */
@@ -102,6 +106,8 @@ const defaults = (): McpDeps => ({
   startAsk: (db, who, ask, starting) => startAsk(db, who, ask, { startTurn, keyRun: withKeyRun, acting: API_ACTING, keyActing: withKeyActing }, starting),
   front: FRONT_DOOR,
   images: ASK_IMAGES,
+  noTools: ASK_NO_TOOLS,
+  keep: ASK_KEEP,
   video: ASK_VIDEO,
   videoSub: VIDEO_SUB,
   audio: ASK_AUDIO,
@@ -167,7 +173,7 @@ async function callTool(name: ToolName, args: unknown, who: ApiCaller, p: Progre
   if (name === 'ask' && a.kind === 'audio') return d.front && d.audio ? audioAskTool(db, a, who, p, d) : toolError('kind audio is not built yet; only text', 'invalid-argument')
   if (d.front && d.audio && name === 'get_run' && a.audio_id !== undefined) return audioReadTool(db, a, who, p, d)
   if (name === 'ask') {
-    const asked = askBody(args, d.fallback, !!d.front, !!d.images)
+    const asked = askBody(args, d.fallback, !!d.front, !!d.images, !!d.noTools, !!d.keep)
     if ('refuse' in asked) return toolError(asked.refuse, 'invalid-argument')
     // The wait is read before anything is started, so a bad one spends nothing.
     const wait = waitOf(a.wait_seconds, MCP_DEFAULT_WAIT_S, p.base)
@@ -262,7 +268,7 @@ async function generalAskTool(db: Firestore, a: Record<string, unknown>, who: Ap
     const view = hold && !got.again ? await readAudio(vd, who.uid, got.job.id, hold) : audioView(got.job.id, got.job.job)
     return generalResult({ ...audioGeneral(view), ...notes })
   }
-  const ask = frontAskOf(g.body, ['prompt', 'panel', 'level', 'channel'], 'ask', { on: !!d.front, payments: PAYMENTS_PROFILE, images: !!d.front && !!d.images })
+  const ask = frontAskOf(g.body, ['prompt', 'panel', 'level', 'channel'], 'ask', { on: !!d.front, payments: PAYMENTS_PROFILE, images: !!d.front && !!d.images, noTools: !!d.front && !!d.noTools, keep: !!d.front && !!d.keep })
   if ('refuse' in ask) return toolError(ask.refuse, 'invalid-argument')
   ask.general = g.mark
   applyScheme(g, ask)
@@ -431,7 +437,7 @@ export async function serveMcp(req: { method: string; headers: Record<string, st
     case 'ping':
       return void res.status(200).json(rpcResult(id, {}))
     case 'tools/list':
-      return void res.status(200).json(rpcResult(id, { tools: toolList({ fallback: d.fallback, base, front: !!d.front, images: !!d.images, video: !!d.video, videoSub: !!d.videoSub, audio: !!d.audio, general: !!d.general }) }))
+      return void res.status(200).json(rpcResult(id, { tools: toolList({ fallback: d.fallback, base, front: !!d.front, images: !!d.images, noTools: !!d.noTools, keep: !!d.keep, video: !!d.video, videoSub: !!d.videoSub, audio: !!d.audio, general: !!d.general }) }))
     case 'tools/call': {
       const name = params.name
       if (typeof name !== 'string' || !(TOOL_NAMES as readonly string[]).includes(name)) return void res.status(200).json(rpcError(id, RPC.invalidParams, `no such tool: ${String(name)}; the tools are ${TOOL_NAMES.join(', ')}`))

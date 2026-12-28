@@ -3,7 +3,7 @@
 export const HARNESS_DEFAULT = 'default'
 export const isHarnessDefault = (model: unknown): boolean => model === HARNESS_DEFAULT
 
-export const DEFAULT_SURFACES: ReadonlySet<string> = new Set(['claude-code', 'codex', 'chatgpt.com', 'gemini.google.com', 'opencode'])
+export const DEFAULT_SURFACES: ReadonlySet<string> = new Set(['claude-code', 'codex', 'chatgpt.com', 'gemini.google.com', 'opencode', 'antigravity'])
 
 export const DEFAULT_INSTEAD_PRIORITY = 3
 /** Why a seat asked for at its default sits on its surface's level 3 instead (recorded on the candidate, shown in the answer). */

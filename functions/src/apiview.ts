@@ -7,7 +7,7 @@ import { API_FILL } from './apiseats.js'
 import { API_CHAT } from './chat.js'
 import { API_STREAM } from './stream.js'
 import { answeredBy } from './subfallback.js'
-import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR } from './frontdoor.js'
+import { ASK_AUDIO, ASK_KEEP, ASK_VIDEO, FRONT_DOOR } from './frontdoor.js'
 
 // ---------------------------------------------------------------- routes
 
@@ -16,6 +16,8 @@ export type Route =
   | { name: 'picks' }
   | { name: 'start' }
   | { name: 'ask' }
+  | { name: 'askDelete'; cid: string; tid: string }
+  | { name: 'askHeldDelete'; id: string }
   | { name: 'askGet'; cid: string; tid: string }
   | { name: 'askHeld'; id: string }
   | { name: 'askVideo'; id: string }
@@ -36,7 +38,7 @@ const CANCEL = new RegExp(`^/v1/runs/${ID}/${ID}/cancel$`)
 const EVENTS = new RegExp(`^/v1/runs/${ID}/${ID}/events$`)
 
 /** The route a request names; undefined when there is none (404). */
-export function routeOf(method: string, rawPath: string, picks = API_FILL, chat = API_CHAT, stream = API_STREAM, front = FRONT_DOOR, video = ASK_VIDEO, audio = ASK_AUDIO): Route | undefined {
+export function routeOf(method: string, rawPath: string, picks = API_FILL, chat = API_CHAT, stream = API_STREAM, front = FRONT_DOOR, video = ASK_VIDEO, audio = ASK_AUDIO, keep = ASK_KEEP): Route | undefined {
   const path = rawPath.replace(/\/+$/, '') || '/'
   const m = method.toUpperCase()
   if (m === 'GET' && path === '/v1/key') return { name: 'key' }
@@ -48,6 +50,8 @@ export function routeOf(method: string, rawPath: string, picks = API_FILL, chat 
   // §15.19 a held batch ask (only while the front door is on; while off this path is read as a run's, and is not found).
   const h = HELD.exec(path)
   if (front && m === 'GET' && h) return { name: 'askHeld', id: h[1]! }
+  // §15.28 B a keep: false ask taken back, any state (only while ASK_KEEP and the front door are on; off, it is not found).
+  if (front && keep && m === 'DELETE' && h) return { name: 'askHeldDelete', id: h[1]! }
   // §15.20 a video ask's job (only while ASK_VIDEO and the front door are on; read before the run pattern, which it would match).
   const vv = VIDEO.exec(path)
   if (front && video && m === 'GET' && vv) return { name: 'askVideo', id: vv[1]! }
@@ -56,6 +60,7 @@ export function routeOf(method: string, rawPath: string, picks = API_FILL, chat 
   if (front && audio && m === 'GET' && av) return { name: 'askAudio', id: av[1]! }
   const a = ASK.exec(path)
   if (m === 'GET' && a) return { name: 'askGet', cid: a[1]!, tid: a[2]! }
+  if (front && keep && m === 'DELETE' && a) return { name: 'askDelete', cid: a[1]!, tid: a[2]! }
   // §15.10 the OpenAI-compatible endpoint and its model list.
   if (chat && m === 'POST' && path === '/v1/chat/completions') return { name: 'chat' }
   if (chat && m === 'GET' && path === '/v1/models') return { name: 'models' }

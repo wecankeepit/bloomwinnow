@@ -237,7 +237,7 @@ export interface Turn {
      * §15.19 a front-door ask's own fields as asked (FRONT_DOOR): `outputSchema` as JSON text (the answer is
      * checked against it), and `distinct` (one panel's seats never fall back onto a plan or vendor another seat sits on).
      */
-    ask?: { outputSchema?: string; first?: string; privacy?: string; urgency?: string; kind?: string; requestId?: string; channel?: string; distinct?: true; heldId?: string; spend?: 'on_sub_only'; leftOut?: Array<{ site: string; reason: string }>; images?: { n: number; sha256: string[] }; /** §15.22 the ask was made with `need`: what it said (its answer is read in the general shape). */ need?: Record<string, unknown> }
+    ask?: { outputSchema?: string; first?: string; privacy?: string; /** §15.28 A every bridge request of the ask carries `tools: ["none"]`. */ tools?: 'none'; /** §15.28 B bloomwinnow deletes its own storage of the run after it (a marker in keepRuns says when); `requestPath`: the requestId record to flag when it is deleted. */ keep?: false; requestPath?: string; urgency?: string; kind?: string; requestId?: string; channel?: string; distinct?: true; heldId?: string; spend?: 'on_sub_only'; leftOut?: Array<{ site: string; reason: string }>; images?: { n: number; sha256: string[] }; /** §15.22 the ask was made with `need`: what it said (its answer is read in the general shape). */ need?: Record<string, unknown> }
   }
   /** §15.9: a raw turn: the caller's messages and whitelisted params, sent as given (the page says "sent as given by an API caller (N messages)"). */
   raw?: RawTurn
@@ -516,6 +516,9 @@ export interface Event {
     until?: string
     /** §14.11 a program's `response.usage` (tokens or cost, in its own words), as it gave it. */
     usage?: Record<string, unknown>
+    /** §15.28 B what a keep: false turn left on the computer, as it said (capped, plain): `response.kept` / `error.kept`. */
+    kept?: Array<{ what: string; why: string }>
+    keep?: 'asked' | 'web'
     openedAt?: Stamp
     startedAt?: Stamp
     finishedAt?: Stamp

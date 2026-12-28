@@ -346,4 +346,4 @@ export function jsonLine(line) {
 }
 
 /** Caps a tool output so one page dump cannot flood the stream. */
-export const clip = (s, max = 16_000) => (typeof s === 'string' && s.length > max ? `${s.slice(0, max)}\n…[truncated ${s.length - max} characters]` : s ?? '')
+export { clip } from './clip.mjs'

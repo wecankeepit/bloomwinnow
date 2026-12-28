@@ -1,3 +1,4 @@
+import { inEurope } from '../lib/region'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
@@ -9,18 +10,6 @@ import type { AttachmentMeta, CouncilSnapshot, RunEvent, RunTurnRequest, RunTurn
 
 export type EventView = RunEvent & { id: string }
 export type TurnView = Turn & { id: string; events: EventView[] }
-
-/**
- * Coarse region signal (§10.3): any Europe/* timezone counts as EEA, UK or Switzerland, so
- * the backend keeps Google AI Studio out of the cascade. Errs toward excluding on purpose.
- */
-export function inEea(): boolean {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith('Europe/')
-  } catch {
-    return false
-  }
-}
 
 /** A prompt sent but whose turn document has not arrived yet. */
 export interface PendingPrompt {
@@ -201,7 +190,7 @@ export function useConversation(uid: string | undefined) {
       setPending({ prompt, attachments })
       try {
         const run = httpsCallable<RunTurnRequest, RunTurnResult>(functions, 'runTurn')
-        const res = await run({ ...(cid ? { cid } : {}), prompt, attachments, council, ...(inEea() ? { region: 'eea' as const } : {}) })
+        const res = await run({ ...(cid ? { cid } : {}), prompt, attachments, council, ...(inEurope() ? { region: 'eea' as const } : {}) })
         setCid(res.data.cid)
         return true
       } catch (err) {

@@ -1,4 +1,4 @@
-import { clip } from '../lib.mjs'
+import { clip } from '../clip.mjs'
 
 export const ZCODE_HOME = '/opt/zcode'
 

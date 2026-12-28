@@ -84,8 +84,15 @@ export function generalOf(raw: unknown, where: string, scheme?: ResolvedScheme):
   const carries = { image: given(a.images), video: given(a.video), audio: given(a.audio) }
   if (Object.values(carries).filter(Boolean).length > 1) return { refuse: `${where} with need takes one kind of attachment: images, a video, or audio; not several` }
   const kind: GeneralAsk['kind'] = carries.video ? 'video' : carries.audio ? 'audio' : 'text'
+  // §15.28 A `tools: "none"` is for a text or json ask; the words say so, whichever attachment or output the ask names. Present is present: null is refused, never read as absent.
+  if (a.tools !== undefined && a.tools !== 'none') return { refuse: `${where} with need: tools is "none" (the only value taken): the ask runs with no tools at all; leave it out for the program's own tools` }
+  if (a.tools !== undefined && (kind !== 'text' || given(a.images) || (Array.isArray(n.in) ? n.in : []).some((x) => x !== 'text'))) return { refuse: `${where} with need: tools "none" is for text and json asks only (no images, video or audio)` }
+  // §15.28 B `keep: false` is for a text or json ask too (false or true; null refused: present is present).
+  if (a.keep !== undefined && a.keep !== false && a.keep !== true) return { refuse: `${where} with need: keep is false (bloomwinnow deletes its own storage of the run an hour after it finishes) or true (the default)` }
+  if (a.keep === false && (kind !== 'text' || given(a.images) || (Array.isArray(n.in) ? n.in : []).some((x) => x !== 'text'))) return { refuse: `${where} with need: keep false is for text and json asks only (no images, video or audio)` }
   const takes = TAKES[kind]
-  const extra = Object.keys(a).filter((k) => !takes.includes(k))
+  // `tools` (§15.28 A) is read by the text ask's own parser, which refuses it by name while ASK_NO_TOOLS is off: it is not in the list the refusals quote.
+  const extra = Object.keys(a).filter((k) => !takes.includes(k) && !((k === 'tools' || k === 'keep') && kind === 'text'))
   if (extra.length) {
     const spendKeys = extra.filter((k) => (SPEND_KEYS as readonly string[]).includes(k))
     const where2 = spendKeys.length ? `; ${spendKeys.join(', ')} ${spendKeys.length > 1 ? 'go' : 'goes'} inside spend, as in spend: { ${spendKeys[0]}: ${spendKeys[0] === 'capUsd' ? '<dollars>' : 'true'} }` : ''
@@ -192,7 +199,7 @@ export function generalOf(raw: unknown, where: string, scheme?: ResolvedScheme):
       ...(capUsd !== undefined ? { capUsd } : {}),
       ...(scheme ? { scheme } : {}),
       ...(crowd === 'synthesize' ? { crowdMax: ceiling } : {}),
-      body: { prompt: a.prompt, channel: 'cli', panel: crowd === 'synthesize' ? ceiling : 1, ...(level !== undefined ? { level } : {}), ...copy(['images', 'outputSchema', 'requestId', 'wait', 'first', 'urgency', 'privacy']) },
+      body: { prompt: a.prompt, channel: 'cli', panel: crowd === 'synthesize' ? ceiling : 1, ...(level !== undefined ? { level } : {}), ...copy(['images', 'outputSchema', 'requestId', 'wait', 'first', 'urgency', 'privacy']), ...(a.tools !== undefined ? { tools: a.tools } : {}), ...(a.keep !== undefined ? { keep: a.keep } : {}) },
     }
   }
   // A paid step needs its cap to be read; a measure with none asks only for the price, so the largest an ask may carry stands in (the walk reads it, nothing runs).

@@ -94,6 +94,20 @@ export function openRouterThinking(
   return effort ? { reasoning: { effort }, record: { asked: thinking, sent: effort } } : { record: { asked: thinking, why: NO_LEVEL_WHY } }
 }
 
+export const QUICK_WHY = 'a visitor is waiting: grades and combined answers are asked for with little thinking'
+/**
+ * §17 "Not waiting for a slow grader": a free seat's grade or combined answer for an approved site's visitor, who chose no thinking level. The hosts that take a level are asked
+ * for `low`, or the model's lowest. A host that refuses it gets the call once more without (reasoningRejected).
+ */
+export function quickThinking(host: string, row: { reasoning?: boolean; efforts?: string[] } | undefined): { reasoning?: { effort: string }; extra?: { reasoning_effort: string }; record?: ThinkingRecord } {
+  const says = row?.reasoning
+  const effort = !row?.efforts?.length || row.efforts.includes('low') ? 'low' : row.efforts[0]!
+  const record: ThinkingRecord = { sent: effort, why: QUICK_WHY }
+  if (host === 'openrouter.com' && says) return { reasoning: { effort }, record }
+  if ((host === 'kilo.ai' && says) || (host === 'aistudio.google.com' && says !== false)) return { extra: { reasoning_effort: effort }, record }
+  return {}
+}
+
 /**
  * A call refused for its thinking control (a 400 naming it: OpenRouter's `reasoning`, a provider's
  * `reasoning_effort`, Anthropic's `thinking`): sent once more without it.

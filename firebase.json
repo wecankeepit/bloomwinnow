@@ -48,6 +48,19 @@
         ]
       },
       {
+        "source": "/work-on.html",
+        "headers": [
+          {
+            "key": "Document-Isolation-Policy",
+            "value": "isolate-and-require-corp"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; script-src 'self' https://rt.browserpod.io 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://rt.browserpod.io https://disks.browserpod.io wss://disks.browserpod.io https://ai-gateway.kilo.ai https://search.parallel.ai https://us-central1-your-project-id.cloudfunctions.net https://registry.npmjs.org https://api.github.com https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https: http://localhost:*"
+          }
+        ]
+      },
+      {
         "source": "/assets/**",
         "headers": [
           {

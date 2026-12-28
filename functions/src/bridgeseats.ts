@@ -9,6 +9,7 @@ import { dbReader, mergedReaderOn, onlyOffline, readHeartbeat, readHeartbeatAndC
 import { allowanceNote } from './bridgemerge-core.js'
 import { DEFAULT_SURFACES, isHarnessDefault } from './harnessdefault.js'
 import { ASK_IMAGES, VIDEO_SUB } from './frontdoor.js'
+import { keptOf, type KeptItem } from './keptreport.js'
 
 /**
  * §14.2a `<surface>@bridge`: a site's own name (`chatgpt.com`, `gemini.google.com`) or, since
@@ -994,6 +995,8 @@ export const DOWNLOAD_LANE: Lane = { program: 'download', parallel: 1 }
 export const DOWNLOAD_TTL_MS = 120 * 60_000
 
 export interface RequestBody {
+  /** §15.28 B the run was asked with keep: false: the computer removes what the turn leaves there when it ends, and says what it could not (`response.kept`, `error.kept`). Programs only; absent otherwise. */
+  keep?: false
   site: string
   /** The catalog mode id; §14.11 absent on a program surface that publishes no modes (its one implicit mode). */
   mode?: string
@@ -1362,6 +1365,8 @@ export interface BridgeOutcome {
     until?: string
     /** §14.11 a program's `response.usage` (tokens or cost, in the program's own words), as given under the size cap. */
     usage?: Record<string, unknown>
+    /** §15.28 B `response.kept` on a good turn, `error.kept` on a failed one: what a keep: false turn left on the computer (keptOf: capped, plain, a bad shape is missing). */
+    kept?: KeptItem[]
     openedAt?: Timestamp
     startedAt?: Timestamp
     finishedAt?: Timestamp
@@ -1654,6 +1659,8 @@ function outcomeOnly(r: Record<string, unknown>): BridgeOutcome {
   const until = typeof untilRaw === 'string' && untilRaw.length <= 40 && Number.isFinite(Date.parse(untilRaw)) ? untilRaw : undefined
   // §14.11 a program's usage as it reports it (absent otherwise).
   const usage = small<Record<string, unknown>>(raw[PROGRAM_USAGE])
+  // §15.28 B what a keep: false turn left on the computer: from `response` on a good turn, from `error` on a failed one; only a request that asked for it reads it, here, as the outside gave it.
+  const kept = keptOf(status === 'done' ? raw.kept : status === 'error' && e && typeof e === 'object' ? (e as { kept?: unknown }).kept : undefined)
   const code = e && typeof e === 'object' && typeof e.code === 'string' && e.code ? cap(e.code, 60) : undefined
   // §14.7e `needs_input`'s `detail.address`: the seat's own site's https address only (addressOf), on that error only.
   const site = (r.body as { site?: unknown } | undefined)?.site
@@ -1675,6 +1682,7 @@ function outcomeOnly(r: Record<string, unknown>): BridgeOutcome {
     ...(address ? { address } : {}),
     ...(until ? { until } : {}),
     ...(usage ? { usage } : {}),
+    ...(kept ? { kept } : {}),
     ...ts('openedAt'),
     ...ts('startedAt'),
     ...ts('finishedAt'),

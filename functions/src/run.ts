@@ -23,7 +23,7 @@ import { readProfile } from './sealed.js'
 import { AGENT_ENDPOINT, AGENT_FILE_ROOTS, AGENT_ROOTS, agentBody, agentNeeds, prepareAgentKey, runAgent } from './agentapi.js'
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore'
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
-import { EFFORT_AS_FOUND, REPLY_FLOOR, fitEffort, loweredWhy, pinsFor, ranAt, OTHER_SEAT_WHY, REJECTED_LINE, REJECTED_WHY, THINKING_FIELD, hostWhy, openRouterThinking, providerThinking, samplingRefused, reasoningRejected, thinkingOf, type ProviderReasoning, type ThinkingRecord } from './thinking.js'
+import { EFFORT_AS_FOUND, REPLY_FLOOR, fitEffort, loweredWhy, pinsFor, ranAt, OTHER_SEAT_WHY, REJECTED_LINE, REJECTED_WHY, THINKING_FIELD, hostWhy, openRouterThinking, providerThinking, quickThinking, samplingRefused, reasoningRejected, thinkingOf, type ProviderReasoning, type ThinkingRecord } from './thinking.js'
 import { blamesHarness, CARRIED_LONE_MS, CARRY_MS, carryPays, carryRoom, carryRoute, CarryWatch, noteHarness, rankHarnesses, readHarnessDays, type HarnessDays } from './carry.js'
 import { ANSWERS_IN_LINE, Cadence, enoughAnswers, enoughGrades, GRADES_IN_LINE, type Batch } from './cadence.js'
 import { rank, type Grade, type GradingMatrix } from './engine/index.js'
@@ -70,7 +70,9 @@ import { findSecret } from './secrets.js'
 import { getAuth } from 'firebase-admin/auth'
 import { refuseBridge } from './bridge.js'
 import { corsFor, CLIENT_SITES, SITES, addSiteUse, clientSitesOn, isHomeOrigin, siteNamed, siteOwnAccountOn, siteOwnToolsOn, failureKindOf, openedFilesOf, siteContextOf, siteCouncilProblem, siteExpiry, siteHarnessesOn, siteOfOrigin, siteUsedToday, siteUseOf, withSiteRun } from './clientsites.js'
-import { NONE_TOOL, asCatalog, isProgram, laneOfSeat, programBody, programSeatProblem } from './programseats.js'
+import { KEEP_TITLE } from './frontdoor.js'
+import { keepMarkerPath, runMarker } from './keepruns.js'
+import { NONE_TOOL, asCatalog, isProgram, laneOfSeat, noToolsSurface, noToolsWhy, programBody, programSeatProblem } from './programseats.js'
 import { API_FALLBACK } from './subseats.js'
 import { PLACEMENT, allowanceOf, fallsBack, movedLine, nextCandidate, elsewhereOf, lostAttempt, nodeLostOf, noteAttempt, notServedOf, placementCandidates, sitOn } from './subfallback.js'
 import { passedOverOf } from './frontdoor.js'
@@ -888,6 +890,8 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
     cref = db.doc(`conversations/${data.cid}`)
     const c = await cref.get()
     if (!c.exists || c.get('uid') !== uid) throw new HttpsError('not-found', 'no such conversation')
+    // §15.28 B a keep: false conversation takes no later turn (its text would be carried on as context, and it is deleted an hour after its run): said in words, on the page's path and the API's.
+    if (c.get('keepFalse') === true) throw new HttpsError('failed-precondition', 'this conversation was asked with keep: false and is deleted an hour after its run finishes, so it takes no follow-up (its text would be carried on as context); start a new conversation')
     if (actsLater.length && !(!api && (o.laterTurns ?? ACTING_LATER_TURNS)) && !(await cref.collection('turns').orderBy('seq', 'desc').limit(1).get()).empty)
       throw new HttpsError('failed-precondition', actsLater[0]!)
   } else cref = db.collection('conversations').doc()
@@ -913,7 +917,10 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
       // §17 "How long it is kept": a site's anonymous visitor only; a person signed in there keeps their own history.
       const kept = o.site && anonymous ? { expireAt: siteExpiry(now.toMillis()) } : {}
       if (data.cid) tx.update(cref, { updatedAt: now, ...kept })
-      else tx.set(cref, { uid, createdAt: now, updatedAt: now, title: prompt.slice(0, 80), ...(raw && api ? { api: { key: api.key } } : {}), ...kept })
+      // §15.28 B keep: false: the conversation is flagged, its title says nothing of the prompt, and its marker is written in this same transaction (no text without a marker).
+      const keepFalse = api?.ask?.keep === false
+      if (!data.cid) tx.set(cref, { uid, createdAt: now, updatedAt: now, title: keepFalse ? KEEP_TITLE : prompt.slice(0, 80), ...(raw && api ? { api: { key: api.key } } : {}), ...(keepFalse ? { keepFalse: true } : {}), ...kept })
+      if (keepFalse) tx.set(db.doc(keepMarkerPath(cref.id, tref.id)), runMarker({ uid, keyId: api!.key, cid: cref.id, tid: tref.id, now: now.toMillis(), ...(api?.ask?.requestPath ? { requestPath: api.ask.requestPath } : {}) }))
       const turn: Turn = { seq, prompt, attachments, council, status: 'queued', startedAt: now, ...(region ? { region } : {}), ...(api ? { api } : {}), ...(raw ? { raw } : {}), ...(o.site ? { site: o.site } : {}), ...kept }
       tx.set(tref, turn)
     })
@@ -1836,6 +1843,7 @@ export class Run {
   /** OpenRouter's web plugin when grounding is on (brave/exa run as auto until built). Hermes always has its own tools. */
   private thinkingFor(o: CallOpts, route?: Route): { reasoning?: { effort: string }; extra?: ProviderReasoning; dropSampling?: boolean; maxTokens?: number; record?: ThinkingRecord } {
     const n = this.turn.council.thinking
+    if (!n && route && this.turn.site && this.anonymous && (o.step === 'grade' || o.step === 'synthesize') && thinkingStep(o)) return quickThinking(route.host, findEntry(this.catalog, route.model) ?? findEntry(this.catalog, route.entry))
     if (!n || !thinkingStep(o)) return {}
     if (route && route.host !== 'openrouter.com') return { record: { asked: n, why: hostWhy(route.host) } }
     if (!route && viaOf(o.to) === 'provider') {
@@ -2754,8 +2762,10 @@ export class Run {
       // §14.10 the start: the research tool once and nothing else, an ordinary chat, no files, never acting.
       const research = longStart && !program ? longToolOf(o.to, cat) : undefined
       const files = attached?.files.length ? attached.files.map(({ from: _from, ...f }) => f) : undefined
+      // §15.28 A an ask that names `tools: "none"`: every request of it, on every step and every leg, carries `none` (programBody), and is refused below when this leg's catalog no longer lists `none`.
+      const noTools = this.turn.api?.ask?.tools === 'none'
       bridgeBody = program
-        ? programBody({ site: bridgeSite, catalog: cat, mode, step: o.step, seat: this.turn.site && !siteOwnToolsOn() ? { ...o.to, tools: [NONE_TOOL] } : o.to, ...(effort ? { effort } : {}), input: seatInput(wire, { recall: o.recall === true }), ...(files ? { files } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', ...(this.turn.api?.ask?.images ? { images: true } : {}) })
+        ? programBody({ site: bridgeSite, catalog: cat, mode, step: o.step, seat: this.turn.site && !siteOwnToolsOn() ? { ...o.to, tools: [NONE_TOOL] } : o.to, ...(effort ? { effort } : {}), input: seatInput(wire, { recall: o.recall === true }), ...(files ? { files } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', ...(this.turn.api?.ask?.images ? { images: true } : {}), ...(noTools ? { none: true as const } : {}) })
         : {
             site: bridgeSite,
             mode,
@@ -2782,7 +2792,7 @@ export class Run {
       const placing = (this.opts.placement ?? PLACEMENT) && o.step === 'respond' && o.recall !== true && fallsBack(o.to) && !SURROGATES.has(o.to) && !longStart && !o.to.asked?.node
       // §12.3 the web candidates share this one body: its tools and files must fit each (placementCandidates), and its input each one's limit.
       const placedReport: { programDefaults?: boolean } = {}
-      const placed = placing ? placementCandidates(o.to, this.bridgeCatalogs, { ...(this.turn.council.thinking ? { thinking: this.turn.council.thinking } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', files: (attached?.files ?? []).map((f) => ({ kind: f.kind, mime: f.mime, bytes: f.bytes })), ...(this.opts.placementSurfaces ? { surfaces: this.opts.placementSurfaces } : {}), report: placedReport }) : undefined
+      const placed = placing ? placementCandidates(o.to, this.bridgeCatalogs, { ...(this.turn.council.thinking ? { thinking: this.turn.council.thinking } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', files: (attached?.files ?? []).map((f) => ({ kind: f.kind, mime: f.mime, bytes: f.bytes })), ...(noTools ? { none: true as const } : {}), ...(this.opts.placementSurfaces ? { surfaces: this.opts.placementSurfaces } : {}), report: placedReport }) : undefined
       const tooLongFor = (c: SubCandidate) => {
         const cc = this.bridgeCatalogs.get(c.site)
         const rr = resolveSeat({ root: `${c.site}@bridge`, route: c.route, model: c.model, ...(c.effort ? { effort: c.effort } : {}) }, cc)
@@ -2790,10 +2800,15 @@ export class Run {
       }
       const candidates = placed && !(o.to.asked?.candidates ?? []).some(tooLongFor) ? placed : undefined
       if (candidates) bridgeBody = { ...bridgeBody, group: this.tid, candidates }
-      if (candidates && placedReport.programDefaults) bridgeBody = { ...bridgeBody, tools: [] }
+      if (candidates && placedReport.programDefaults && !noTools) bridgeBody = { ...bridgeBody, tools: [] }
+      // §15.28 B a keep: false run: each program request, whatever its seat, fallback or re-send, asks the computer to remove what the turn leaves there. A chat site's request is left as it is (§37 covers programs); the answer says its chat stays.
+      const keepFalse = this.turn.api?.ask?.keep === false
+      if (keepFalse && program) bridgeBody = { ...bridgeBody, keep: false }
       // The catalog as this leg read it (a mode may have started refusing, a model been locked, since
       // runTurn checked), then §14.2 limits: either refuses before any request is written.
       bridgeRefused = !ef.ok ? ef.why : r.ok ? inputTooLong(cat, bridgeSite, r.mode, bridgeBody.input) : r.why
+      // §15.28 A checked again here, on the catalog this leg read: a surface that no longer truly runs with no tools has the step refused before any request is written, never sent with tools.
+      if (!bridgeRefused && noTools && !noToolsSurface(cat, mode)) bridgeRefused = `${noToolsWhy(cat, bridgeSite)}; nothing was sent`
       // §15.19 D all or none, never lines: an ask's images that this catalog now takes fewer of are not sent at all.
       const stills = this.turn.api?.ask?.images?.n
       if (!bridgeRefused && stills && o.recall !== true && !longStart && (attached?.files.filter((f) => f.kind === 'image').length ?? 0) < stills) bridgeRefused = `${bridgeSite} takes fewer than the ${stills} images of this ask (all or none; nothing was sent)`
@@ -2809,7 +2824,7 @@ export class Run {
       ev.keyOwner = 'user'
       ev.request.endpoint = `bridge:${bridgeSite}`
       ev.request.raw = JSON.stringify({ route: 'seat', body: { ...bridgeBody, input: seatInput(audit, { recall: o.recall === true }) } })
-      ev.bridge = { requestId, site: bridgeSite, mode, ...(bridgeBody.effort ? { effort: bridgeBody.effort } : {}), ...(acting.acting && !research ? { acting: true as const } : {}), ...(research ? { long: {} } : {}), ...(candidates ? { placement: { group: this.tid, candidates: candidates.map((c) => c.site), sentFor: bridgeSite } } : {}) }
+      ev.bridge = { requestId, site: bridgeSite, mode, ...(bridgeBody.effort ? { effort: bridgeBody.effort } : {}), ...(acting.acting && !research ? { acting: true as const } : {}), ...(research ? { long: {} } : {}), ...(candidates ? { placement: { group: this.tid, candidates: candidates.map((c) => c.site), sentFor: bridgeSite } } : {}), ...(keepFalse ? { keep: program ? ('asked' as const) : ('web' as const) } : {}) }
       ev.trace = acting.why ? [{ kind: 'status', at: Timestamp.now(), text: actingLine(acting.why) }] : []
       // §14.7c a judge named for this seat was dropped at startTurn: said once, on its respond.
       if (o.step === 'respond' && o.recall !== true && o.to.judgeDropped === true && !SURROGATES.has(o.to)) ev.trace.push({ kind: 'status', at: Timestamp.now(), text: JUDGE_NOT_USED_LINE })
@@ -2983,7 +2998,7 @@ export class Run {
         }).then((r) => this.spend(paid, o, eref, ++calls, r))
         })
       : await this.withoutReasoningOnce(
-          !!think.reasoning,
+          !!(think.reasoning || think.extra),
           (params) => (route ? streamHost({ ...common, ...timeouts, ...whole, host: route.host, model: route.model, params }, this.keys) : streamChat({ ...common, ...timeouts, ...whole, params, key: this.key })),
           o.params,
           baseParams,
@@ -3189,7 +3204,7 @@ export class Run {
       ...(out.record.input ? { 'bridge.input': out.record.input } : {}),
       ...(out.record.reply ? { 'bridge.reply': out.record.reply } : {}),
       ...(out.record.finish ? { 'bridge.finish': out.record.finish } : {}),
-      ...Object.fromEntries((['code', 'kind', 'artifacts', 'media', 'retry', 'sent', 'retryAfter', 'address', 'openedAt', 'startedAt', 'finishedAt', 'until', 'usage'] as const).filter((k) => out.record[k] !== undefined).map((k) => [`bridge.${k}`, out.record[k]])),
+      ...Object.fromEntries((['code', 'kind', 'artifacts', 'media', 'retry', 'sent', 'retryAfter', 'address', 'openedAt', 'startedAt', 'finishedAt', 'until', 'usage', 'kept'] as const).filter((k) => out.record[k] !== undefined).map((k) => [`bridge.${k}`, out.record[k]])),
       ...(placed ? { 'bridge.passedOver': placed.passedOver, ...(surface ? { 'bridge.surface': surface, 'bridge.site': surface } : {}) } : {}),
     }
     const error = s.error ?? (result.ok ? undefined : result.error)

@@ -17,6 +17,28 @@ export const GENERAL_ASK = true
 
 export const PICTURE: boolean = true
 
+export const ASK_NO_TOOLS: boolean = false
+
+export const ASK_KEEP: boolean = false
+/** §15.28 B a keep: false run is deleted this long after it finishes (the pass; or at once on DELETE). */
+export const KEEP_AFTER_MS = 3600_000
+/** §15.28 B a run that never finishes is cancelled and deleted this long after its start. */
+export const KEEP_OUTER_MS = 24 * 3600_000
+/** §15.28 B a run still not ended or not counted this long after its start is deleted anyway (ids-only log): the backstop for a leg that never ends. */
+export const KEEP_BACKSTOP_MS = 48 * 3600_000
+/** §15.28 B a sweep that had to wait (the run not ended, a leg still holding it) or failed looks again after this long. */
+export const KEEP_RETRY_MS = 10 * 60_000
+/** §15.28 B markers handled in one pass. */
+export const KEEP_PER_PASS = 20
+/** §15.28 B the marker stays as a tombstone this long after the first sweep; a second sweep then removes what a late writer brought back, and the marker goes. */
+export const KEEP_SWEEP_AGAIN_MS = 3600_000
+/** §15.28 B what `keep: false` promises, and what it does not: said in the contract, the MCP description and every answer of such a run. */
+export const KEEP_NOTE = "keep: false deletes bloomwinnow's own copy of this run an hour after it finishes, or at once on DELETE /v1/ask/{cid}/{tid}. The owner's computers remove what they can of what the program left there when the turn ends; most programs still leave something (a log, a copy of the answer), and the answer's keptReport names it for every computer that was asked; count the text as still there where a computer did not say. The AI companies may keep their own copies, and a chat on a website stays in the owner's account there."
+/** §15.28 B the words a deleted run reads as. */
+export const KEEP_GONE_LINE = 'this run was deleted (it was asked with keep: false)'
+/** The conversation's title for such a run: no part of the prompt outlives the run in a title. */
+export const KEEP_TITLE = 'private ask (keep: false)'
+
 /** The fields the front door adds, in the order they are named in refusals. */
 export const FRONT_FIELDS = ['first', 'requestId', 'kind', 'outputSchema', 'urgency', 'privacy', 'spend'] as const
 

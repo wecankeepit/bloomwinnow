@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { db, functions } from '../firebase'
-import { inEea } from '../hooks/useConversation'
+import { inEurope } from '../lib/region'
 import { siteName } from '../council/bridge'
 import type { RunTurnResult } from '../council/run-types'
 import { askCouncil, councilOf, failureOf, promptProblem, standing, type FailKind, type ToSite } from './protocol'
@@ -59,7 +59,7 @@ export function useAsk(site: string, tell: (m: ToSite) => void, levels: boolean)
     let turn: RunTurnResult
     try {
       const run = httpsCallable<unknown, RunTurnResult>(functions, 'runTurn')
-      turn = (await run({ prompt, forSite: site, council: askCouncil(ais, levels), ...(inEea() ? { region: 'eea' } : {}) })).data
+      turn = (await run({ prompt, forSite: site, council: askCouncil(ais, levels), ...(inEurope() ? { region: 'eea' } : {}) })).data
     } catch (err) {
       return fail(id, failureOf(err as { message?: string; details?: unknown }))
     }

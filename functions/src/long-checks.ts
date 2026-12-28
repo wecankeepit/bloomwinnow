@@ -5,6 +5,7 @@ import { CHECK, NODE_LOST, enqueue, requestIdOf } from './bridgeseats.js'
 import { NODE_NAME } from './bridgenodes.js'
 import { publishSeals } from './sealed.js'
 import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR } from './frontdoor.js'
+import { keepDeps, keepPass } from './keepdelete.js'
 import { sealSecretOpt } from './paidkey.js'
 import { startHeldAsks } from './frontstore.js'
 import type { Event, ParkedWait } from './run-types.js'
@@ -127,6 +128,10 @@ export const checkLongRuns = onSchedule({ schedule: 'every 5 minutes', timeZone:
     const held = await heldPass(db).catch((e) => (logger.warn('held asks pass failed', { error: (e as Error).message }), undefined))
     if (held && (held.started || held.failed)) logger.info('held asks', held)
   }
+  // §15.28 B the same pass deletes keep: false runs that are due. Not tied to ASK_KEEP or FRONT_DOOR: a run asked with keep: false was promised its deletion, and
+  // that stands when a switch goes off later. With no markers it is one empty indexed read.
+  const kept = await keepPass(db, keepDeps()).catch((e) => (logger.warn('keep pass failed', { code: (e as { code?: unknown }).code ?? (e as Error).name }), undefined))
+  if (kept && (kept.swept || kept.removed || kept.failed || kept.blocked)) logger.info('keep pass', kept)
   // §15.20 the same pass polls video asks a trigger could not finish in its time (only while ASK_VIDEO is on).
   // §15.21 audio asks are the same documents and the same pass.
   if (FRONT_DOOR && (ASK_VIDEO || ASK_AUDIO)) {

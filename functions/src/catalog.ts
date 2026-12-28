@@ -18,7 +18,8 @@ import { aaMatch, attachSources, markEntryModels, type HostList } from './catalo
 import { agentModelsOf, couplingOf } from './coupling.js'
 import { aggregateLive, councilModels, mergeLive, type LiveEvent, type LiveStats, type TurnCouncils } from './live.js'
 import { fetchAAMedia, fetchFalModels, matchMedia, orPrice, orWireOf, type FalModel, type MediaEntry } from './media-catalog.js'
-import { ENTRY_MODELS, HOSTS, SOURCE_SECRETS, hostKeys, listModels, type HostKeys } from './sources.js'
+import { ENTRY_MODELS, FREE_IDS, HOSTS, LAST_SCORES, SOURCE_SECRETS, hostKeys, listModels, newGoogleModels, type HostKeys } from './sources.js'
+import { byWorth, freeAnywhere } from './pick.js'
 
 const AA_API_KEY = defineSecret('AA_API_KEY')
 const OPENROUTER_KEY = defineSecret('OPENROUTER_KEY')
@@ -38,8 +39,14 @@ interface AAModel {
   model_creator?: { name?: string }
   evaluations?: { artificial_analysis_intelligence_index?: number | null }
   pricing?: { price_1m_input_tokens?: number | null; price_1m_output_tokens?: number | null }
-  performance?: { median_output_tokens_per_second?: number | null }
+  performance?: { median_output_tokens_per_second?: number | null } | null
+  performance_v3?: { mean_output_tokens_per_second?: number | null } | null
 }
+
+export const withSpeed = (m: AAModel): AAModel => ({
+  ...m,
+  performance: { median_output_tokens_per_second: m.performance_v3?.mean_output_tokens_per_second ?? m.performance?.median_output_tokens_per_second },
+})
 
 /**
  * Artificial Analysis rows with an intelligence index but no output speed, one per base slug,
@@ -122,7 +129,7 @@ async function fetchAA(key: string): Promise<AAModel[]> {
     })
     if (!r.ok) throw new Error(`Artificial Analysis ${r.status}: ${await r.text()}`)
     const body = (await r.json()) as { data: AAModel[]; pagination?: { has_more?: boolean } }
-    out.push(...body.data)
+    out.push(...body.data.map(withSpeed))
     if (!body.pagination?.has_more) break
   }
   return out
@@ -284,14 +291,50 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R
 }
 
 /** Free model lists of the non-OpenRouter hosts; a host that fails or has no key contributes nothing. */
-async function fetchHostLists(keys: HostKeys): Promise<HostList[]> {
+async function fetchHostLists(keys: HostKeys, previous: readonly ModelEntry[]): Promise<HostList[]> {
   const hosts = ['kilo.ai', 'aistudio.google.com', 'z.ai', 'groq.com', 'cloudflare.com', 'ovhcloud.com'] as const
   const got = await Promise.allSettled(hosts.map((h) => listModels(h, keys)))
+  const google = got[hosts.indexOf('aistudio.google.com')]!
+  if (keys.google && google.status === 'fulfilled') {
+    const listed = new Set(FREE_IDS['aistudio.google.com'].map((m) => m.id))
+    const was = previous.flatMap((m) => m.sources ?? []).filter((s) => s.host === 'aistudio.google.com' && s.free && !listed.has(s.id))
+    const more = await newGoogleModels(keys.google, new Map(was.map((s) => [s.id, s.rpd]))).catch((e) => {
+      console.warn(`google free tier: ${(e as Error).message}`)
+      return []
+    })
+    google.value = [...google.value, ...more]
+  }
   return hosts.map((host, i) => {
     const g = got[i]!
     if (g.status === 'rejected') console.warn(`source ${host}: list failed: ${(g.reason as Error)?.message ?? g.reason}`)
     return { host, models: g.status === 'fulfilled' ? g.value : [], trains: HOSTS[host].trains }
   })
+}
+
+/** A free model that Artificial Analysis no longer scores keeps its last score, with the day it is from: a model isn't worse for having left the current index. */
+export function keepScores(models: Iterable<ModelEntry>, previous: ReadonlyMap<string, ModelEntry>, today = new Date().toISOString().slice(0, 10)): void {
+  for (const m of models) {
+    if (m.iq != null || !freeAnywhere(m)) continue
+    const p = previous.get(m.id)
+    const last = p?.iq != null ? { iq: p.iq, asOf: p.iqAsOf ?? today } : LAST_SCORES[m.id.replace(/:free$/, '')]
+    if (last) Object.assign(m, { iq: last.iq, iqAsOf: last.asOf })
+  }
+}
+
+/** The list with its free models in the order of what they are worth to a visitor (pick.ts `worth`), in the places that free models had. Every site that asks for a free answer follows this order. */
+export function freeByWorth(models: readonly ModelEntry[]): ModelEntry[] {
+  const free = models.filter(freeAnywhere).sort(byWorth)
+  return models.map((m) => (freeAnywhere(m) ? free.shift()! : m))
+}
+
+/** Which of the rows with one and the same score belongs to a model: the only one, else the only one of its
+ *  maker, else the one with its name (of several efforts, the row that names none first). */
+export function rowAmong(rows: AAModel[], sameMaker: (m: AAModel) => boolean, isModel: (base: string) => boolean): AAModel | undefined {
+  if (rows.length === 1) return rows[0]
+  const fit = rows.filter(sameMaker)
+  if (fit.length === 1) return fit[0]
+  const named = fit.filter((m) => isModel(baseSlug(m.slug)))
+  return named.find((m) => m.slug === baseSlug(m.slug)) ?? named[0]
 }
 
 /**
@@ -303,7 +346,7 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
     fetchAA(aaKey),
     fetchOR(),
     orKey ? fetchBenchmarks(orKey) : Promise.resolve([] as Scored[]),
-    fetchHostLists(keys),
+    fetchHostLists(keys, previous),
     fetchORGen(),
     // §13.6: 11 of AA's 100 requests a day; fal's public list is paced (about a minute).
     fetchAAMedia(aaKey),
@@ -372,13 +415,6 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
     const v = norm(vendor)
     return !!c && !!v && (c.startsWith(v.slice(0, 4)) || v.startsWith(c.slice(0, 4)))
   }
-  /** The Artificial Analysis row for an OpenRouter-scored model: same index to the decimal, creator as tiebreak. */
-  const aaByIq = (iq: number, vendor: string): AAModel | undefined => {
-    const cands = tested.filter((m) => Math.abs(m.evaluations!.artificial_analysis_intelligence_index! - iq) < 0.051)
-    if (cands.length === 1) return cands[0]
-    const fit = cands.filter((m) => creatorFits(m, vendor))
-    return fit.length === 1 ? fit[0] : undefined
-  }
 
   const matchOR = (base: string): ORModel | undefined => {
     const o = OVERRIDES[base]
@@ -407,6 +443,11 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
     return undefined
   }
 
+  const aaByIq = (iq: number, id: string): AAModel | undefined => {
+    const cands = tested.filter((m) => Math.abs(m.evaluations!.artificial_analysis_intelligence_index! - iq) < 0.051)
+    return rowAmong(cands, (m) => creatorFits(m, vendorOf(id)), (base) => matchOR(base)?.id === id)
+  }
+
   const prev = new Map(previous.map((m) => [m.id, m]))
   /** §13.3: input modalities other than text, as OpenRouter lists them. */
   const inOf = (o: ORModel): { in?: ModelInput[] } => {
@@ -431,7 +472,7 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
     ...reasoningOf(o),
     context: o.context_length,
     released: row?.release_date ?? (o.created ? new Date(o.created * 1000).toISOString().slice(0, 10) : undefined),
-    ...(row ? { aa: row.slug } : {}),
+    ...(row ? { aa: row.slug, aaName: row.name } : {}),
     ...inOf(o),
     ...carry(o.id),
   })
@@ -442,7 +483,7 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
     const id = resolve(b.perma)
     if (!id || models.has(id)) continue
     const o = byId.get(id)!
-    const row = aaByIq(b.iq, vendorOf(id))
+    const row = aaByIq(b.iq, id)
     if (row) usedAA.add(baseSlug(row.slug))
     models.set(id, entry(o, b.iq, row))
     orScored++
@@ -470,7 +511,7 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
       id: o.id,
       vendor: vendorOf(o.id),
       name: o.id.split('/')[1]!,
-      ...(twin?.iq != null ? { iq: twin.iq, ...(twin.aa ? { aa: twin.aa } : {}) } : {}),
+      ...(twin?.iq != null ? { iq: twin.iq, ...(twin.aa ? { aa: twin.aa, ...(twin.aaName ? { aaName: twin.aaName } : {}) } : {}) } : {}),
       price: 0,
       free: true,
       tools: (o.supported_parameters ?? []).includes('tools'),
@@ -517,7 +558,7 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
   const scoreFor = (canonical: string) => {
     const hit = aaMatch(byBase.keys(), canonical)
     const row = hit ? byBase.get(hit) : undefined
-    return row ? { iq: row.evaluations!.artificial_analysis_intelligence_index!, aa: row.slug } : undefined
+    return row ? { iq: row.evaluations!.artificial_analysis_intelligence_index!, aa: row.slug, aaName: row.name } : undefined
   }
   const findOR = (canonical: string) => {
     const o = matchOR(canonical.split('/').slice(1).join('/') || canonical)
@@ -525,6 +566,7 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
   }
   const attached = attachSources(models, hostLists, { findOR, scoreFor })
   for (const u of attached.unmatched) unmatched.push(`source ${u}`)
+  keepScores(models.values(), prev)
   for (const id of markEntryModels(models, ENTRY_MODELS)) unmatched.push(`entry: ${id}`)
   if (attached.unmatched.length) console.log('sources without an Artificial Analysis score:', attached.unmatched.join('; '))
   const sourceCounts: Record<string, number> = {}
@@ -711,6 +753,7 @@ export const refreshCatalog = onSchedule(
     } catch (e) {
       console.error('live evidence failed; catalog written without it:', (e as Error).message)
     }
+    doc.models = freeByWorth(doc.models)
     await ref.set(doc)
     console.log('catalog', JSON.stringify(doc.counts), 'unmatched', doc.unmatched.join('; '))
   },

@@ -4,7 +4,7 @@ import { SUBS, PRIORITY_LINE, chatModeOf, defaultModeOf, insteadLevel, priorityO
 import { DEFAULT_INSTEAD_PRIORITY, DEFAULT_SURFACES, HARNESS_DEFAULT } from './harnessdefault.js'
 import { ALLOWANCE_KIND, ELSEWHERE_KIND, NODE_LOST, NOT_SERVED_KIND, actingStepsOf, apiActingProblem, callNamed, chatFor, effortFor, gradeProblem, laterTurnProblem, modeOf, resolveSeat, seatToolsProblem, surfaceName, toolsFor, type SiteCatalog } from './bridgeseats.js'
 import { takesAllFiles, type FileFacts } from './askimages.js'
-import { isProgram, programDefaultTools, programModelOf, programSeatProblem, programToolsFor } from './programseats.js'
+import { isProgram, noToolsSurface, programDefaultTools, programModelOf, programSeatProblem, programToolsFor } from './programseats.js'
 import { vendorOf } from './frontdoor.js'
 import { BACKUP_SITES, backupPick } from './backuppick.js'
 import type { CouncilSnapshot, Peer, SubAttempt, SubCandidate } from './run-types.js'
@@ -323,7 +323,7 @@ function webBodyKey(at: Peer, cat: SiteCatalog, o: { grounding: boolean }): stri
   })
 }
 
-export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, SiteCatalog>, o: { thinking?: CouncilSnapshot['thinking']; surfaces?: ReadonlySet<'program' | 'web'>; grounding?: boolean; files?: FileFacts[]; report?: { programDefaults?: boolean } } = {}): PlacedCandidate[] | undefined {
+export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, SiteCatalog>, o: { thinking?: CouncilSnapshot['thinking']; surfaces?: ReadonlySet<'program' | 'web'>; grounding?: boolean; files?: FileFacts[]; /** §15.28 A the ask names `tools: "none"`: placed only when every candidate is a program that truly runs with no tools, and the body's tools are `none`. */ none?: true; report?: { programDefaults?: boolean } } = {}): PlacedCandidate[] | undefined {
   const all = seat.asked?.candidates ?? []
   const on = o.surfaces ?? PLACEMENT_SURFACES
   if (!all.length || all.some((c) => !on.has(c.surface))) return undefined
@@ -335,11 +335,12 @@ export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, Si
   for (const c of all) {
     const cat = catalogs.get(c.site)
     if (!cat) return undefined
+    if (o.none && !noToolsSurface(cat, c.route)) return undefined
     const at: Peer = { ...seat, root: `${c.site}@bridge`, route: c.route, model: c.model, ...(c.effort ? { effort: c.effort } : {}) }
     if (!c.effort) delete at.effort
     if (o.files?.length && !takesAllFiles(cat, at, o.files)) return undefined
     if (isProgram(cat)) {
-      const tools = programToolsFor('respond', at, cat, o.grounding === true, o.files?.length ? { reads: c.site } : {})
+      const tools = programToolsFor('respond', at, cat, o.grounding === true, { ...(o.files?.length ? { reads: c.site } : {}), ...(o.none ? { none: true as const } : {}) })
       const own = programDefaultTools(cat, c.route)
       const k = JSON.stringify([...tools].sort())
       // A seat that names no tools sends `[]`, the program's own whole set (programToolsFor), whether or not the program publishes `default: true` tools (antigravity: none).

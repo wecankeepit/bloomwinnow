@@ -171,4 +171,6 @@ export { cancelTurn, runTurn, runTurnLeg, runTurnPipeline } from './run.js'
 export { createApiKey, revokeApiKey, setApiKeyActing, setApiKeyLimit } from './apikeys.js'
 export { api } from './api.js'
 export { wakeRunner } from './runnerwake.js'
+// §19 a ticket for the harness in a visitor's browser (404 while WORK_TICKETS is off).
+export { work } from './work.js'
 export { runVideoAsk, runVideoStage } from './videojob.js'

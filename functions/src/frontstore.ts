@@ -14,7 +14,9 @@ import { Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { logger } from 'firebase-functions'
 import { HttpsError } from 'firebase-functions/v2/https'
 import { callerOfId, type ApiCaller } from './apikeys.js'
-import { HELD_MAX_MS, INTERACTIVE_FIRST_MS, REQUEST_ID_TTL_MS, spareWindow, windowsOf } from './frontdoor.js'
+import { HELD_MAX_MS, INTERACTIVE_FIRST_MS, KEEP_AFTER_MS, KEEP_GONE_LINE, KEEP_NOTE, REQUEST_ID_TTL_MS, spareWindow, windowsOf } from './frontdoor.js'
+import { heldMarker, heldMarkerPath, keepMarkerPath } from './keepruns.js'
+import { keptReport } from './keptreport.js'
 import { asCatalog, isProgram } from './programseats.js'
 import { providerOf, type Sub } from './subseats.js'
 import type { SiteCatalog } from './bridgeseats.js'
@@ -23,7 +25,9 @@ import type { FrontAsk } from './simpleask.js'
 
 // ---------------------------------------------------------------- requestId: the same run for 24 h
 
-const requestRef = (db: Firestore, keyId: string, requestId: string) => db.doc(`apiKeys/${keyId}/asks/${createHash('sha256').update(requestId).digest('hex').slice(0, 40)}`)
+/** The requestId's record: a document under apiKeys/{keyId}/asks (also named on a keep: false run's marker, to flag it deleted). */
+export const requestPathOf = (keyId: string, requestId: string) => `apiKeys/${keyId}/asks/${createHash('sha256').update(requestId).digest('hex').slice(0, 40)}`
+const requestRef = (db: Firestore, keyId: string, requestId: string) => db.doc(requestPathOf(keyId, requestId))
 /** A claim still starting is not taken over before this long (a start that died leaves its claim). */
 export const CLAIM_STALE_MS = 120_000
 export const STILL_STARTING = 'a request with this requestId is still starting; read it again in a moment with the same requestId'
@@ -36,8 +40,10 @@ export const STILL_STARTING = 'a request with this requestId is still starting; 
 export async function claimRequestId(db: Firestore, keyId: string, requestId: string, now = Date.now()): Promise<{ run: { cid: string; tid: string } } | { held: string } | 'claimed'> {
   const ref = requestRef(db, keyId, requestId)
   return db.runTransaction(async (tx) => {
-    const x = (await tx.get(ref)).data() as { at?: number; status?: string; run?: { cid: string; tid: string }; askId?: string } | undefined
+    const x = (await tx.get(ref)).data() as { at?: number; status?: string; run?: { cid: string; tid: string }; askId?: string; deleted?: boolean } | undefined
     if (x && typeof x.at === 'number' && now - x.at < REQUEST_ID_TTL_MS) {
+      // §15.28 B the run this id named was deleted (keep: false): the same id starts nothing within its 24 h, and says why.
+      if (x.deleted === true) throw new HttpsError('not-found', `${KEEP_GONE_LINE}; its requestId starts no second run within 24 hours, so send a new requestId to ask again`)
       if (x.status === 'run' && x.run) return { run: x.run }
       if (x.status === 'held' && x.askId) return { held: x.askId }
       if (x.status === 'starting' && now - x.at < CLAIM_STALE_MS) throw new HttpsError('aborted', STILL_STARTING)
@@ -72,7 +78,8 @@ export interface HeldAsk {
   askJson: string
   channel: string
   order: Sub[]
-  status: 'held' | 'started' | 'failed'
+  /** `starting`: a pass has taken it (keep: false asks only: so a take-back cannot race it); `withdrawn`: taken back before it started. */
+  status: 'held' | 'starting' | 'started' | 'failed' | 'withdrawn'
   reason: 'allowance' | 'down'
   until?: string
   message: string
@@ -84,6 +91,11 @@ export interface HeldAsk {
   startedAt?: number
   /** Why the last pass did not start it, when it tried and was refused for a while (its plans still out, or the key's ceiling). */
   note?: string
+  /** §15.28 B asked with keep: false: its marker is keepRuns/h_{id}; once started or failed, askJson no longer holds the prompt. */
+  keep?: false
+  requestPath?: string
+  /** Taken back (DELETE) while a pass was starting it: the pass cancels the run it started. */
+  taken?: boolean
 }
 
 /** §15.19 a batch ask that would have had the 503: held, to start at its plans' reset or in spare headroom. */
@@ -103,21 +115,42 @@ export async function holdAsk(db: Firestore, who: ApiCaller, ask: FrontAsk, orde
     heldAt: now,
     tries: 0,
     expireAt: Timestamp.fromMillis(now + HELD_MAX_MS + 7 * 24 * 3600_000),
+    ...(ask.keep === false ? { keep: false as const } : {}),
+    ...(ask.keep === false && ask.requestId ? { requestPath: requestPathOf(who.id, ask.requestId) } : {}),
   }
-  await ref.set(doc)
+  // §15.28 B keep: false: the marker is written in the same transaction that creates the held ask (no text without a marker); its limit is the longest a held ask may wait, and an hour.
+  if (ask.keep === false)
+    await db.runTransaction(async (tx) => {
+      tx.set(ref, doc)
+      tx.set(db.doc(heldMarkerPath(ref.id)), heldMarker({ uid: who.uid, keyId: who.id.slice(0, 12), heldId: ref.id, now, until: now + HELD_MAX_MS + 3600_000, ...(doc.requestPath ? { requestPath: doc.requestPath } : {}) }))
+    })
+  else await ref.set(doc)
   return ref.id
 }
 
 /** GET /v1/ask/held/{ask_id}: the held ask as its caller may see it; another account's (or none) is not found. */
 export async function heldView(db: Firestore, uid: string, askId: string): Promise<Record<string, unknown>> {
   const x = /^[A-Za-z0-9]{1,64}$/.test(askId) ? ((await db.doc(`heldAsks/${askId}`).get()).data() as HeldAsk | undefined) : undefined
-  if (!x || x.uid !== uid) throw new HttpsError('not-found', 'no such held ask')
-  return held(askId, x)
+  if (!x || x.uid !== uid) {
+    // §15.28 B a held ask deleted with keep: false reads as gone, in words, to the same account while its marker lives.
+    const m = /^[A-Za-z0-9]{1,64}$/.test(askId) ? ((await db.doc(heldMarkerPath(askId)).get()).data() as { uid?: string } | undefined) : undefined
+    throw new HttpsError('not-found', m?.uid === uid ? KEEP_GONE_LINE : 'no such held ask')
+  }
+  const view = held(askId, x)
+  if (x.keep === false && x.status === 'started' && x.run) {
+    const tref = db.doc(`conversations/${x.run.cid}/turns/${x.run.tid}`)
+    if ((await tref.get()).exists) {
+      const events = (await tref.collection('events').get()).docs.map((d) => ({ ...(d.data() as object), id: d.id }))
+      return { ...view, keptReport: keptReport(events) }
+    }
+  }
+  return view
 }
 
 /** The held ask's answer shape (POST /v1/ask's 202 and GET /v1/ask/held/{id}). */
-export function held(askId: string, x: Pick<HeldAsk, 'status' | 'reason' | 'until' | 'message' | 'heldAt' | 'run' | 'error' | 'note'>) {
+export function held(askId: string, x: Pick<HeldAsk, 'status' | 'reason' | 'until' | 'message' | 'heldAt' | 'run' | 'error' | 'note' | 'keep'>) {
   return {
+    ...(x.keep === false ? { keep: false as const, keepNote: KEEP_NOTE } : {}),
     held: x.status === 'held',
     ask_id: askId,
     status: x.status,
@@ -148,8 +181,10 @@ export async function startHeldAsks(db: Firestore, start: StartHeld, now = Date.
   const due = await db.collection('heldAsks').where('status', '==', 'held').limit(20).get()
   for (const d of due.docs) {
     const x = d.data() as HeldAsk
+    // §15.28 B a keep: false held ask no longer needs its prompt once it has started or failed: the stored ask is cut down to the flag.
+    const noText = x.keep === false ? { askJson: JSON.stringify({ keep: false }) } : {}
     const fail = async (error: string) => {
-      await d.ref.update({ status: 'failed', error, triedAt: now })
+      await d.ref.update({ status: 'failed', error, triedAt: now, ...noText })
       out.failed++
     }
     if (now - x.heldAt > HELD_MAX_MS) {
@@ -170,23 +205,41 @@ export async function startHeldAsks(db: Firestore, start: StartHeld, now = Date.
       await fail('the API key was revoked while the ask was held')
       continue
     }
+    // §15.28 B a keep: false held ask is taken by one pass before it starts, in a transaction that sees a take-back: one taken back never starts.
+    const back = x.keep === false ? { status: 'held' as const } : {}
+    if (x.keep === false) {
+      const claimed = await db.runTransaction(async (tx) => {
+        const s = await tx.get(d.ref)
+        if (!s.exists || s.get('status') !== 'held' || s.get('taken') === true) return false
+        tx.update(d.ref, { status: 'starting', triedAt: now })
+        return true
+      })
+      if (!claimed) continue
+    }
     const ask = { ...(JSON.parse(x.askJson) as FrontAsk), urgency: 'batch' as const }
     try {
       const run = await start(db, who, ask)
-      await d.ref.update({ status: 'started', run, startedAt: now, triedAt: now, tries: x.tries + 1 })
+      await d.ref.update({ status: 'started', run, startedAt: now, triedAt: now, tries: x.tries + 1, ...noText })
+      if (x.keep === false) {
+        // The run's marker learns the held ask (its document goes with the run); a take-back that came while it was starting cancels the run now.
+        const taken = (await d.ref.get()).get('taken') === true
+        await db.doc(keepMarkerPath(run.cid, run.tid)).update({ heldId: d.id, ...(taken ? { cancel: true, deleteAt: Timestamp.fromMillis(now) } : {}) }).catch(() => {})
+        if (taken) await db.doc(heldMarkerPath(d.id)).update({ deleteAt: Timestamp.fromMillis(now) }).catch(() => {})
+      }
       if (ask.requestId) await recordRequestId(db, x.keyId, ask.requestId, { run }).catch(() => {})
       out.started++
     } catch (e) {
       const err = e instanceof HttpsError ? e : undefined
       const w = err?.code === 'unavailable' ? (err.details as { reason?: 'allowance' | 'down'; until?: string } | undefined) : undefined
       if (w?.reason) {
-        await d.ref.update({ reason: w.reason, ...(w.until ? { until: w.until } : { until: null }), message: err!.message, tries: x.tries + 1, triedAt: now, note: 'its plans are still out' })
+        await d.ref.update({ reason: w.reason, ...(w.until ? { until: w.until } : { until: null }), message: err!.message, tries: x.tries + 1, triedAt: now, note: 'its plans are still out', ...back })
         out.held++
       } else if (err?.code === 'resource-exhausted') {
-        await d.ref.update({ tries: x.tries + 1, triedAt: now, note: err.message })
+        await d.ref.update({ tries: x.tries + 1, triedAt: now, note: err.message, ...back })
         out.held++
       } else {
-        if (!err) logger.error('held ask start failed', { askId: d.id, error: String((e as Error)?.stack ?? e) })
+        // A keep: false ask logs ids and the kind of failure only: a parse error's message can quote the prompt.
+        if (!err) logger.error('held ask start failed', { askId: d.id, error: x.keep === false ? (e as Error)?.name : String((e as Error)?.stack ?? e) })
         await fail(err ? err.message : 'something went wrong on our side')
       }
     }
@@ -253,8 +306,13 @@ export async function recordUsage(db: Firestore, cid: string, tid: string, now =
     const dayId = new Date(fin?.toMillis?.() ?? now).toISOString().slice(0, 10)
     const uref = db.doc(`users/${uid}/bridge/v1/usage/${dayId}`)
     const was = (await tx.get(uref)).data() as UsageDay | undefined
+    // §15.28 B counted: a keep: false run is deleted an hour after its finish (never before it is counted).
+    const mref = db.doc(keepMarkerPath(cid, tid))
+    const marker = (t.get('api.ask.keep') as unknown) === false ? await tx.get(mref) : undefined
     tx.set(uref, { ...addRun(was, dayId, api.key, api.label ?? '', events), updatedAt: Timestamp.fromMillis(now) })
     tx.update(tref, { usageCounted: true })
+    // (A marker already due, a DELETE or a take-back, stays due.)
+    if (marker?.exists && marker.get('phase') === 'live' && (marker.get('deleteAt')?.toMillis?.() ?? Infinity) > now) tx.update(mref, { deleteAt: Timestamp.fromMillis((fin?.toMillis?.() ?? now) + KEEP_AFTER_MS) })
     return true
   })
 }

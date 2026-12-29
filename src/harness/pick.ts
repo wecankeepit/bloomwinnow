@@ -14,12 +14,25 @@ export interface BrowserHarness {
   bin: string
   /** Its own settings file for a tool server (MCP) that searches the web. */
   tools: (url: string) => { path: string; content: string }
+  /** For a harness that also runs in Lifo (`box.ts`): the files of its package it needs, and the words of its program that Lifo's Node can't take, with what stands there instead. */
+  box?: { keep: RegExp; changes: ReadonlyArray<readonly [string, string]> }
 }
 export const BROWSER_HARNESSES: readonly BrowserHarness[] = [
   {
     adapter: pi,
     bin: 'dist/bundle/cli.js',
     tools: (url) => ({ path: '.pi/agent/mcp.json', content: JSON.stringify({ mcpServers: { web: { url, exposure: 'direct', timeout: 20, description: 'Searches the web and reads pages' } } }) }),
+    box: {
+      keep: /^package\/(package\.json$|dist\/bundle\/)|theme|export-html/,
+      changes: [
+        ['enableCompileCache()', '0'],
+        ['createZstdDecompress.bind(', '(createZstdDecompress??createInflate).bind('],
+        ['webidl.util.markAsUncloneable(', '(webidl.util.markAsUncloneable??(()=>{}))('],
+        ['process.getBuiltinModule("node:sea")?.isSea()', 'false'],
+        // It would bring its own network code; the worker's fetch is the way out.
+        ['undici.install?.()', '0'],
+      ],
+    },
   },
 ]
 

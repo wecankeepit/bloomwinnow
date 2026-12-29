@@ -61,6 +61,25 @@ function header(name: Uint8Array, size: number, type: string): Uint8Array {
   return h
 }
 
+/** The files in a tar, npm's kind and GNU's long names included. */
+export function filesOf(tar: Uint8Array): RepoFile[] {
+  const dec = new TextDecoder()
+  const out: RepoFile[] = []
+  let long: string | undefined
+  for (let at = 0; at + 512 <= tar.length && tar[at]; ) {
+    const text = (from: number, n: number) => dec.decode(tar.subarray(at + from, at + from + n)).split('\0')[0]!
+    const size = parseInt(text(124, 12).trim(), 8) || 0
+    const type = text(156, 1) || '0'
+    const bytes = tar.slice(at + 512, at + 512 + size)
+    if (type === '0') out.push({ path: long ?? (text(345, 155) ? `${text(345, 155)}/${text(0, 100)}` : text(0, 100)), bytes })
+    if (type === 'L') long = dec.decode(bytes).split('\0')[0]
+    else if (type === 'x') long = /^\d+ path=(.*)$/m.exec(dec.decode(bytes))?.[1]
+    else long = undefined
+    at += 512 + Math.ceil(size / 512) * 512
+  }
+  return out
+}
+
 /** A tar of the files. A path over 100 bytes goes in GNU's long-name entry in front of its file. */
 export function tarOf(files: readonly RepoFile[]): Uint8Array {
   const parts: Uint8Array[] = []

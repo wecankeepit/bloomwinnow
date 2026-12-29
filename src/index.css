@@ -62,3 +62,17 @@ body {
     font-size: 12px;
   }
 }
+
+/* On a phone a side panel lies over the page instead of squeezing it to half its width. The shell sets these
+   places in its own style attributes (src/shell/FourPanelShell.tsx), so they need !important. */
+@media (max-width: 639px) {
+  #results {
+    left: 0 !important;
+    width: 100% !important;
+  }
+  [aria-label='top panel'],
+  [aria-label='bottom panel'] {
+    left: 0 !important;
+    right: 0 !important;
+  }
+}

@@ -15,6 +15,7 @@ export const startBox = () =>
     server: 'https://us-central1-your-project-id.cloudfunctions.net/wikiware',
     room: 'site',
     gateway: BLOOMWINNOW,
+    tab: BLOOMWINNOW.tab,
     answers: '#results',
     words: 'controls',
     watch: { words: 'public' },

@@ -4,7 +4,7 @@
  */
 import type { BrowserHarness } from './pick'
 import { tarballOf } from './pick'
-import { HOME, type Pod } from './pod'
+import { HOME, type Computer, type Pod } from './pod'
 import type { Change, Done, FailKind, Work } from './protocol'
 import { MODEL_HOST, MODEL_NAME, endRelay, type Relay } from './relay'
 import { SEARCH } from './web'
@@ -31,7 +31,7 @@ export class WorkFailed extends Error {
   }
 }
 
-const REPO = `${HOME}/repo`
+export const REPO = `${HOME}/repo`
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
 /** How a harness is started: the runner's own adapter, its program run by Node out of its npm package. `slot` keeps runs at the same time apart: a home and a model address of its own. */
@@ -51,10 +51,13 @@ const SESSION = crypto.randomUUID()
 
 const COMPUTER = 'This computer is a small one inside a browser tab. Listing /proc, or searching from /, freezes it. Packages are not installed and cannot be, so what needs them, such as a build, does not run here.'
 
+/** The same of Lifo. */
+const LIFO = 'This computer is a small one inside a browser tab. A command that never ends freezes it. It has no git, no Python, and its node runs script files and -e, but not --test, --input-type or a script from standard input. Packages are not installed and cannot be, so what needs them, such as a build, does not run here.'
+
 /** What a harness can't know by itself. Its search tools ask who calls; without the answer it goes looking for it in its small computer. */
-export function factsOf(job: Work['job'], now: Date, zone: string, session: string = SESSION, { most = MAX_WORK_MS, froze }: { most?: number; froze?: string } = {}): string {
+export function factsOf(job: Work['job'], now: Date, zone: string, session: string = SESSION, { most = MAX_WORK_MS, froze, lifo }: { most?: number; froze?: string; lifo?: boolean } = {}): string {
   const web = `If a web tool asks for a session id, it is ${session}; the model name is ${MODEL_NAME}.`
-  if (job !== 'answer') return `${COMPUTER}${froze ? ` An earlier try ended when it froze at this step, so go another way there: ${froze}.` : ''} ${web} You are stopped after ${Math.floor(most / 60_000)} minutes, and an unfinished change is of little use: be done, checks included, within ${Math.floor(most / 90_000)}. Your last answer goes to the person who asked, who doesn't see the code: one or two plain sentences.`
+  if (job !== 'answer') return `${lifo ? LIFO : COMPUTER}${froze ? ` An earlier try ended when it froze at this step, so go another way there: ${froze}.` : ''} ${web} You are stopped after ${Math.floor(most / 60_000)} minutes, and an unfinished change is of little use: be done, checks included, within ${Math.floor(most / 90_000)}. Your last answer goes to the person who asked, who doesn't see the code: one or two plain sentences.`
   return `It is ${now.toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long', timeZone: zone })} (${zone}). ${COMPUTER} ${web} Link the web pages an answer rests on.`
 }
 
@@ -115,19 +118,23 @@ export async function twice<T>(attempt: (left: { most: number; calls: number; fr
   }
 }
 
-export async function runHarness(pod: Pod, work: Work, harness: BrowserHarness, relay: Relay, progress: (say: string) => void, { silent = SILENT_MS, read = READ_MS, slot = '', started = () => {}, most = MAX_WORK_MS, froze = undefined as string | undefined } = {}): Promise<Omit<Done, 'type' | 'id' | 'seconds' | 'commit'>> {
+/** What differs by now, for a computer without a complete git: from the published version, and from what this wish started with. */
+export type Look = () => Promise<{ patch: string; step: string }>
+
+export async function runHarness(pod: Computer, work: Work, harness: BrowserHarness, relay: Relay, progress: (say: string) => void, { silent = SILENT_MS, read = READ_MS, slot = '', started = () => {}, most = MAX_WORK_MS, froze = undefined as string | undefined, look = undefined as Look | undefined } = {}): Promise<Omit<Done, 'type' | 'id' | 'seconds' | 'commit'>> {
   const asked = work.job === 'answer'
   const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
   const cwd = asked ? `${HOME}${slot}/desk` : REPO
-  const { files, line, env } = launchOf(harness, work.wish, cwd, factsOf(work.job, new Date(), TZ, SESSION, { most, froze }), slot)
+  const { files, line, env } = launchOf(harness, work.wish, cwd, factsOf(work.job, new Date(), TZ, SESSION, { most, froze, lifo: !!look }), slot)
   if (slot) await pod.sh(`mkdir -p ${HOME}${slot}/desk`)
   for (const f of files) {
     const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : ''
     if (dir) await pod.sh(`mkdir -p ${quote(`${HOME}${slot}/${dir}`)}`)
     await pod.put(`${HOME}${slot}/${f.path}`, f.content)
   }
-  const from = asked ? '' : (await pod.sh('git rev-parse HEAD', REPO)).trim()
+  const from = asked || look ? '' : (await pod.sh('git rev-parse HEAD', REPO)).trim()
   const changes = async (name: string, index = '.git/index') => {
+    if (look) return look()
     // A harness may have committed by itself, so the step is counted from the commit it started from.
     await pod.sh(`export GIT_INDEX_FILE=${index}; [ -f ${index} ] || cp .git/index ${index}; git add -A && git diff --cached --no-color --no-ext-diff published > ${HOME}/${name}.all && git diff --cached --no-color --no-ext-diff ${from} > ${HOME}/${name}.step`, REPO)
     return { patch: await pod.read(`${HOME}/${name}.all`), step: await pod.read(`${HOME}/${name}.step`) }

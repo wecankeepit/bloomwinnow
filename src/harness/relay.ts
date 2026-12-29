@@ -32,6 +32,8 @@ export interface Relay {
   waits: number
   /** A model was passed over for another reason than a used-up allowance. */
   failed?: boolean
+  /** The place where one model said that this address's allowance is used up. */
+  limited?: string
   /** The place whose allowance for this address is used up. */
   spent?: string
   /** The models that answered, the last one last. */
@@ -105,17 +107,22 @@ async function answer(r: Relay, body: string, maxCalls: number, send: typeof fet
       r.answered = [...r.answered.filter((s) => s !== now), now]
       return res
     }
-    const text = res.status === 429 ? await res.text().catch(() => '') : ''
-    const again = ticket ? Number(/"again":(\d+)/.exec(text)?.[1] ?? 0) : 0
+    const text = await res.text().catch(() => '')
+    console.warn(`${model} answered ${res.status}: ${text.slice(0, 500)}`)
+    const again = ticket && res.status === 429 ? Number(/"again":(\d+)/.exec(text)?.[1] ?? 0) : 0
     if (again && r.waits < MOST_WAITS) {
       r.waits++
       await pause(again, r.cut.signal)
       continue
     }
-    // This code is the address's own allowance, for every model at that place.
+    // This code is the address's own allowance, for every model at that place. But it was seen once with the place answering again seconds later, so a second model there has to say it too.
     if (text.includes('PROMOTION_MODEL_LIMIT_REACHED')) {
-      r.models = r.models.filter((m) => m.at !== at)
-      r.spent = at
+      r.models.shift()
+      if (r.limited === at || !r.models.some((m) => m.at === at)) {
+        r.models = r.models.filter((m) => m.at !== at)
+        r.spent = at
+      }
+      r.limited = at
       if (!r.models.length) r.over = r.failed ? 'models' : 'allowance'
     } else pass(r)
   }

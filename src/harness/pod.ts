@@ -24,7 +24,15 @@ interface Runtime {
 
 export const HOME = '/home/user'
 
-export class Pod {
+/** What a run needs of the small computer it is in: BrowserPod here, Lifo in `box.ts`. */
+export interface Computer {
+  run(cmd: string, args: string[], o?: { cwd?: string; env?: Record<string, string>; line?: (s: string) => void }): Promise<{ code: number; out: string }>
+  sh(line: string, cwd?: string): Promise<string>
+  put(path: string, data: Uint8Array | string): Promise<void>
+  read(path: string): Promise<string>
+}
+
+export class Pod implements Computer {
   private constructor(private pod: Runtime) {}
 
   /** `out` answers the pod's requests; nothing else leaves it. */

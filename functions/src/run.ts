@@ -76,6 +76,7 @@ import { NONE_TOOL, asCatalog, isProgram, laneOfSeat, noToolsSurface, noToolsWhy
 import { API_FALLBACK } from './subseats.js'
 import { PLACEMENT, allowanceOf, fallsBack, movedLine, nextCandidate, elsewhereOf, lostAttempt, nodeLostOf, noteAttempt, notServedOf, placementCandidates, sitOn } from './subfallback.js'
 import { passedOverOf } from './frontdoor.js'
+import { BY_CODE, CODE_KIND, codeBodyProblem, codePassedOf, isByCode } from './codeseat.js'
 import { recordUsage } from './frontstore.js'
 import { defaultRequest, isHarnessDefault, ranModel } from './harnessdefault.js'
 import type {
@@ -1223,7 +1224,7 @@ interface Called {
   /** §15.16 a bridge answer `unavailable`, kind `allowance`: the surface whose plan ran out, and when it resets (when said). */
   allowance?: { site: string; until?: string }
   /** Multi-node phase 0: a bridge answer `node_lost`: the surface whose node stopped answering. The seat moves on as it does for `allowance`; the request is not sent again. */
-  lost?: { site: string; /** multi-node §14: our close of a request no fresh machine serves (notServedOf), not a node that stopped answering */ unserved?: true;  elsewhere?: true }
+  lost?: { site: string; /** multi-node §14: our close of a request no fresh machine serves (notServedOf), not a node that stopped answering */ unserved?: true;  elsewhere?: true; /** §15.30 the Gemini app's code did not send it (codePassedOf) */ byCode?: true }
   /** §15.16 the first try's key (before §14.7b's `#again`), from which each fallback's own is made. */
   base?: string
   placed?: { surface?: string; passedOver: Array<{ site: string; reason: string }> }
@@ -1538,15 +1539,20 @@ export class Run {
       const moves = ran ?? gone
       const step = moves ? await this.nextFree(seat, moves.site, base) : undefined
       const key = step && base ? `${base}#fb${step.at}` : undefined
-      const go = !!key && !this.stopReason && !this.parking && (this.memo.has(key) || this.bridgeAwaiting.has(key) || (await this.mayRetryBridge()))
+      // §15.30 nothing was sent to the Gemini app, so the day's web turns do not decide whether the ask goes on.
+      const go = !!key && !this.stopReason && !this.parking && (this.memo.has(key) || this.bridgeAwaiting.has(key) || (gone?.byCode ? !this.overtime : await this.mayRetryBridge()))
       if (!go || !step || !key) return got
       const ev = this.tref.collection('events').doc(got.eid)
       const said = movedLine(step.next)
       const was = String((await ev.get().catch(() => undefined))?.get('error') ?? got.result.error ?? '')
       if (!was.endsWith(said)) await ev.update({ error: `${was}${said}` }).catch(() => {})
-      logger.info(ran ? 'bridge: allowance used up; the seat moves on' : gone?.unserved ? 'bridge: no machine serves the surface; the seat moves on' : gone?.elsewhere ? 'bridge: the site is in use on another machine; the seat moves on' : 'bridge: node lost; the seat moves on', { cid: this.cid, tid: this.tid, seat: seat.id, from: moves!.site, to: step.next.site })
+      logger.info(ran ? 'bridge: allowance used up; the seat moves on' : gone?.unserved ? 'bridge: no machine serves the surface; the seat moves on' : gone?.elsewhere ? 'bridge: the site is in use on another machine; the seat moves on' : gone?.byCode ? 'bridge: the Gemini app did not send it; the seat moves on' : 'bridge: node lost; the seat moves on', { cid: this.cid, tid: this.tid, seat: seat.id, from: moves!.site, to: step.next.site })
       sitOn(seat, step.next)
       got = await once({ ...o, to: seat, key, attempt: (o.attempt ?? 1) + 1 })
+      if (got.placed) {
+        await this.notePlaced(seat, got)
+        return got
+      }
     }
   }
 
@@ -2474,7 +2480,7 @@ export class Run {
         const wait = sentAgain(hit.ev.bridge, { program: programHit }) ? retryWaitMs(hit.ev.bridge) : undefined
         const closedAt = (hit.ev.receivedAt as unknown as Timestamp | undefined)?.toMillis?.() ?? Date.now()
         const ran = !result.ok ? allowanceOf(hit.ev.bridge) : undefined
-        const lost = !result.ok && !ran ? (nodeLostOf(hit.ev.bridge) ?? notServedOf(hit.ev.bridge) ?? elsewhereOf(hit.ev.bridge)) : undefined
+        const lost = !result.ok && !ran ? (nodeLostOf(hit.ev.bridge) ?? notServedOf(hit.ev.bridge) ?? elsewhereOf(hit.ev.bridge) ?? codePassedOf(hit.ev.bridge)) : undefined
         const placed = hit.ev.bridge?.placement ? { ...(hit.ev.bridge.surface ? { surface: hit.ev.bridge.surface } : {}), passedOver: hit.ev.bridge.passedOver ?? [] } : undefined
         return { eid: hit.id, result, ...(placed ? { placed } : {}), ...(artifacts?.length ? { artifacts } : {}), ...(hit.ev.status === 'awaiting' ? { awaiting: true } : {}), ...(sentAgain(hit.ev.bridge, { program: programHit }) ? { retry: true } : {}), ...(wait ? { retryWait: { ms: wait, closedAt } } : {}), ...(ran ? { allowance: ran } : {}), ...(lost ? { lost } : {}), key: k.key! }
       }
@@ -2789,7 +2795,9 @@ export class Run {
           }
       // §15.18 a seat on the site's own default: the request as defaultRequest says (no model, modelLabel, effort or level).
       if (r.ok && r.harnessDefault) bridgeBody = defaultRequest(bridgeBody)
-      const placing = (this.opts.placement ?? PLACEMENT) && o.step === 'respond' && o.recall !== true && fallsBack(o.to) && !SURROGATES.has(o.to) && !longStart && !o.to.asked?.node
+      const byCode = o.step === 'respond' && o.recall !== true && !SURROGATES.has(o.to) ? o.to.asked?.candidates?.find((c) => c.site === bridgeSite)?.byCode : undefined
+      if (byCode) bridgeBody = { ...bridgeBody, driver: BY_CODE }
+      const placing = (this.opts.placement ?? PLACEMENT) && o.step === 'respond' && o.recall !== true && fallsBack(o.to) && !SURROGATES.has(o.to) && !longStart && !o.to.asked?.node && !byCode
       // §12.3 the web candidates share this one body: its tools and files must fit each (placementCandidates), and its input each one's limit.
       const placedReport: { programDefaults?: boolean } = {}
       const placed = placing ? placementCandidates(o.to, this.bridgeCatalogs, { ...(this.turn.council.thinking ? { thinking: this.turn.council.thinking } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', files: (attached?.files ?? []).map((f) => ({ kind: f.kind, mime: f.mime, bytes: f.bytes })), ...(noTools ? { none: true as const } : {}), ...(this.opts.placementSurfaces ? { surfaces: this.opts.placementSurfaces } : {}), report: placedReport }) : undefined
@@ -2798,7 +2806,7 @@ export class Run {
         const rr = resolveSeat({ root: `${c.site}@bridge`, route: c.route, model: c.model, ...(c.effort ? { effort: c.effort } : {}) }, cc)
         return !isProgram(cc) && rr.ok && !!inputTooLong(cc, c.site, rr.mode, bridgeBody!.input)
       }
-      const candidates = placed && !(o.to.asked?.candidates ?? []).some(tooLongFor) ? placed : undefined
+      const candidates = placed && !(o.to.asked?.candidates ?? []).some((c) => !c.byCode && tooLongFor(c)) ? placed : undefined
       if (candidates) bridgeBody = { ...bridgeBody, group: this.tid, candidates }
       if (candidates && placedReport.programDefaults && !noTools) bridgeBody = { ...bridgeBody, tools: [] }
       // §15.28 B a keep: false run: each program request, whatever its seat, fallback or re-send, asks the computer to remove what the turn leaves there. A chat site's request is left as it is (§37 covers programs); the answer says its chat stays.
@@ -2816,6 +2824,9 @@ export class Run {
       if (!bridgeRefused && !takesStep(cat, mode, o.step)) bridgeRefused = stepRefusal(bridgeSite, modeOf(cat, mode)?.label ?? mode, stepsOf(cat, mode), o.step)
       // §14.10 the catalog this leg read no longer takes the seat's research run: refused, never sent as an ordinary turn.
       if (!bridgeRefused && longStart && !research?.taken) bridgeRefused = `${bridgeSite} no longer takes a research run (start-and-check) for this seat`
+      // §15.30 what the code cannot take is not sent to it: the seat moves on.
+      const codeRefused = byCode ? (bridgeRefused ?? codeBodyProblem(bridgeBody, byCode.maxChars)) : undefined
+      if (codeRefused) bridgeRefused = codeRefused
       if (!bridgeRefused && attached?.files.length)
         await fillOutbox(this.blobs, attached.files).catch((e) => {
           bridgeRefused = `the files could not be placed for the bridge (${(e as Error).message})`
@@ -2824,7 +2835,7 @@ export class Run {
       ev.keyOwner = 'user'
       ev.request.endpoint = `bridge:${bridgeSite}`
       ev.request.raw = JSON.stringify({ route: 'seat', body: { ...bridgeBody, input: seatInput(audit, { recall: o.recall === true }) } })
-      ev.bridge = { requestId, site: bridgeSite, mode, ...(bridgeBody.effort ? { effort: bridgeBody.effort } : {}), ...(acting.acting && !research ? { acting: true as const } : {}), ...(research ? { long: {} } : {}), ...(candidates ? { placement: { group: this.tid, candidates: candidates.map((c) => c.site), sentFor: bridgeSite } } : {}), ...(keepFalse ? { keep: program ? ('asked' as const) : ('web' as const) } : {}) }
+      ev.bridge = { requestId, site: bridgeSite, mode, ...(bridgeBody.effort ? { effort: bridgeBody.effort } : {}), ...(acting.acting && !research ? { acting: true as const } : {}), ...(research ? { long: {} } : {}), ...(candidates ? { placement: { group: this.tid, candidates: candidates.map((c) => c.site), sentFor: bridgeSite } } : {}), ...(keepFalse ? { keep: program ? ('asked' as const) : ('web' as const) } : {}), ...(byCode ? { driver: BY_CODE } : {}), ...(codeRefused ? { code: 'unavailable', kind: CODE_KIND } : {}) }
       ev.trace = acting.why ? [{ kind: 'status', at: Timestamp.now(), text: actingLine(acting.why) }] : []
       // §14.7c a judge named for this seat was dropped at startTurn: said once, on its respond.
       if (o.step === 'respond' && o.recall !== true && o.to.judgeDropped === true && !SURROGATES.has(o.to)) ev.trace.push({ kind: 'status', at: Timestamp.now(), text: JUDGE_NOT_USED_LINE })
@@ -2850,7 +2861,8 @@ export class Run {
       } catch (e) {
         logger.error('event write failed', { cid: this.cid, tid: this.tid, step: o.step, error: (e as Error).message })
       }
-      return { eid: eref.id, result }
+      const lost = codePassedOf(ev.bridge)
+      return { eid: eref.id, result, ...(lost ? { lost } : {}) }
     }
     try {
       await eref.set(ev)
@@ -3219,10 +3231,11 @@ export class Run {
     if (acted) await this.noteActedBeyond(o.to.id, out.record.by)
     this.notePinned(o.to.id, o.step, out.record.by)
     // §14.11 a program surface's request (written with a lane) has its own rule for one more try (programRetry).
-    const again = !longCall && sentAgain({ ...out.record, acting: acted }, { program: !!laneOf(rec[LANE]) })
+    // §15.30 nor is a request for the code: before Send the ask goes on to Antigravity, after it nobody sends it again.
+    const again = !longCall && sentAgain({ ...out.record, acting: acted, ...(isByCode(body) ? { driver: BY_CODE } : {}) }, { program: !!laneOf(rec[LANE]) })
     const wait = again ? retryWaitMs(out.record) : undefined
     const ran = !result.ok ? allowanceOf({ site: surface ?? site, code: out.record.code, kind: out.record.kind, until: out.record.until }) : undefined
-    const lost = !result.ok && !ran ? (nodeLostOf({ site: surface ?? site, code: out.record.code }) ?? notServedOf({ site: surface ?? site, code: out.record.code, kind: out.record.kind }) ?? elsewhereOf({ site: surface ?? site, code: out.record.code, kind: out.record.kind })) : undefined
+    const lost = !result.ok && !ran ? (nodeLostOf({ site: surface ?? site, code: out.record.code }) ?? notServedOf({ site: surface ?? site, code: out.record.code, kind: out.record.kind }) ?? elsewhereOf({ site: surface ?? site, code: out.record.code, kind: out.record.kind }) ?? codePassedOf({ site: surface ?? site, code: out.record.code, kind: out.record.kind })) : undefined
     return { eid: eref.id, result, ...(artifacts ? { artifacts } : {}), ...(again ? { retry: true } : {}), ...(wait ? { retryWait: { ms: wait, closedAt: Date.now() } } : {}), ...(ran ? { allowance: ran } : {}), ...(lost ? { lost } : {}), ...(placed ? { placed } : {}) }
   }
 

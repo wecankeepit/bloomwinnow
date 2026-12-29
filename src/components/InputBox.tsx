@@ -250,7 +250,9 @@ export function InputBox({
             e.target.value = ''
           }}
         />
-        <div className="flex min-w-0 flex-1 flex-wrap gap-1 py-1">
+        {/* The settings wrap onto a second line on a phone, so that the send button beside them stays in reach. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-end justify-end gap-x-2">
+        <div className={`flex min-w-0 grow flex-wrap gap-1 py-1 ${attachments.length ? 'basis-40' : 'basis-0'}`}>
           {attachments.map((a, i) => {
             const f = progress[a.id]
             const state = f === -1 ? 'failed' : a.upload ? 'uploaded' : f != null ? `${Math.floor(f * 100)}%` : ''
@@ -293,6 +295,7 @@ export function InputBox({
             cleanview {cleanview ? 'on' : 'off'}
           </button>
         )}
+        </div>
         {corner(uploading ? 'uploading the files…' : refusal ? `not sent: it would be refused. ${refusal}` : 'send prompt', onSendPrompt, <Send size={16} />, !hasContent || uploading || !!refusal)}
       </div>
       {note && (

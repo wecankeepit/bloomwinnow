@@ -3,7 +3,7 @@
  *
  *   site → page   { type: 'bw-hello' } until answered; { type: 'bw-work', id, job, repo?, commit?, wish, patch?, ticket? }; { type: 'bw-stop', id };
  *                 { type: 'bw-outcome', id, good } once it is known whether the result is in the page and does something
- *   page → site   { type: 'bw-ready', can }; { type: 'bw-progress', id, say }; { type: 'bw-done', id, … }; { type: 'bw-failed', id, kind, say }
+ *   page → site   { type: 'bw-ready', can, jobs }; { type: 'bw-progress', id, say }; { type: 'bw-done', id, … }; { type: 'bw-failed', id, kind, say }
  *
  * `council` puts one question to `ais` (2 or 3) AIs side by side; `bw-progress` and `bw-done` then carry `council`, as the window of §17 does.
  *
@@ -17,8 +17,10 @@ export const REPO_OWNER = 'wecankeepit'
 export const JOBS = ['change-repo', 'answer', 'council'] as const
 export type Job = (typeof JOBS)[number]
 export const MAX_WISH = 20_000
-/** A question comes with the conversation before it. */
-export const MAX_QUESTION = 100_000
+/** A question comes with the conversation before it, and from a site's prompt box with the page and the files its answer needs. */
+export const MAX_QUESTION = 250_000
+/** Each AI of a council also reads the others' answers. */
+const MAX_COUNCIL = 100_000
 export const MAX_AIS = 3
 export const MAX_PATCH = 1_000_000
 
@@ -83,7 +85,7 @@ export interface Failed {
   last?: string
   tries?: number
 }
-export type ToSite = { type: 'bw-ready'; can: boolean } | { type: 'bw-progress'; id: string; say: string; council?: Council } | Done | Failed
+export type ToSite = { type: 'bw-ready'; can: boolean; jobs: Job[] } | { type: 'bw-progress'; id: string; say: string; council?: Council } | Done | Failed
 
 /** A site's message, or undefined for anything else. */
 export function readFromSite(data: unknown): FromSite | undefined {
@@ -95,7 +97,7 @@ export function readFromSite(data: unknown): FromSite | undefined {
   if (d.type === 'bw-stop') return { type: 'bw-stop', id: d.id }
   if (d.type !== 'bw-work' || !JOBS.includes(d.job as Job)) return undefined
   const { repo, commit, wish, patch, ticket } = d
-  if (typeof wish !== 'string' || !wish.trim() || wish.length > (d.job === 'change-repo' ? MAX_WISH : MAX_QUESTION)) return undefined
+  if (typeof wish !== 'string' || !wish.trim() || wish.length > (d.job === 'change-repo' ? MAX_WISH : d.job === 'council' ? MAX_COUNCIL : MAX_QUESTION)) return undefined
   if (ticket !== undefined && (typeof ticket !== 'string' || !/^[0-9a-f.-]{1,100}$/.test(ticket))) return undefined
   if (d.job === 'answer') return { type: 'bw-work', id: d.id, job: 'answer', wish, ...(ticket ? { ticket } : {}) }
   if (d.job === 'council') return { type: 'bw-work', id: d.id, job: 'council', wish, ais: Number.isInteger(d.ais) ? Math.min(MAX_AIS, Math.max(2, d.ais as number)) : MAX_AIS, ...(ticket ? { ticket } : {}) }

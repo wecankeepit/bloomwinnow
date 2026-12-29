@@ -10,6 +10,7 @@ import { allowanceNote } from './bridgemerge-core.js'
 import { DEFAULT_SURFACES, isHarnessDefault } from './harnessdefault.js'
 import { ASK_IMAGES, VIDEO_SUB } from './frontdoor.js'
 import { keptOf, type KeptItem } from './keptreport.js'
+import { CODE_AWAY_LINE, CODE_BUSY_LINE, CODE_KIND, CODE_UNTAKEN_LINE, CODE_UNTAKEN_MS, codePassedLine, isByCode, type BY_CODE } from './codeseat.js'
 
 /**
  * §14.2a `<surface>@bridge`: a site's own name (`chatgpt.com`, `gemini.google.com`) or, since
@@ -783,7 +784,9 @@ export function pictureSeat(seat: Pick<Peer, 'root' | 'route' | 'tools'>, catalo
 
 export const onceOnly = (turn: { api?: { key?: string } } | undefined): boolean => turn?.api?.key === ''
 
-export function sentAgain(r: { retry?: unknown; acting?: unknown; sent?: unknown; kind?: unknown; code?: unknown } | undefined, o: { program?: boolean } = {}): boolean {
+export function sentAgain(r: { retry?: unknown; acting?: unknown; sent?: unknown; kind?: unknown; code?: unknown; driver?: unknown } | undefined, o: { program?: boolean } = {}): boolean {
+  // §15.30 a request for the code alone: before Send the ask goes on to another plan, after it nobody sends it again.
+  if (r?.driver === 'code') return false
   // §14.11 a program surface's request (programRetry): its own rule, whatever `retry` says.
   if (o.program) return programRetry(r)
   // Multi-node phase 0: a lost node is never sent again silently (the turn may have run), whatever `retry` says.
@@ -1026,6 +1029,8 @@ export interface RequestBody {
   [GRANT_PROCEED_FIELD]?: true
   /** §14.11 a program seat's permission level, one of the surface's `permissions`, on every step; absent: the program's default. */
   permissions?: string
+  /** §15.30 only onebrowser's code may work it, never Claude's driver (codeseat.ts); with one named `site`, never with `candidates`. */
+  driver?: typeof BY_CODE
   group?: string
   candidates?: Array<{ site: string; sub: string; model: string; effort?: string }>
 }
@@ -1105,7 +1110,7 @@ export function mayOpenIn(slot: Slot, active: ReadonlyArray<Slot>, limits: Limit
   return programs.length < limits.programTotal && programs.filter((a) => a.lane!.program === lane.program).length < parallel
 }
 
-export async function enqueue(db: Firestore, uid: string, rid: string, body: RequestBody | CheckBody | DownloadBody, turn: { cid: string; tid: string; eventId: string; peerId: string }, now = Date.now(), lane?: Lane, route: 'seat' | 'video' = 'seat', node?: string): Promise<'open' | 'queued' | 'exists' | 'expired'> {
+export async function enqueue(db: Firestore, uid: string, rid: string, body: RequestBody | CheckBody | DownloadBody, turn: { cid: string; tid: string; eventId: string; peerId: string }, now = Date.now(), lane?: Lane, route: 'seat' | 'video' = 'seat', node?: string): Promise<'open' | 'queued' | 'exists' | 'expired' | 'cancelled'> {
   const ref = requestsOf(db, uid).doc(rid)
   const status = await db.runTransaction(async (tx) => {
     if ((await tx.get(ref)).exists) return 'exists' as const
@@ -1121,6 +1126,15 @@ export async function enqueue(db: Firestore, uid: string, rid: string, body: Req
     // §14.8: after a request closed for not being taken, a new one closes the same way while the
     // bridge is still away (its seat fails at once, as the queue did).
     const hbNow = owner.exists ? hbTx : undefined
+    // §15.30 a request for the code alone opens at once or is never sent: written closed, so its seat moves on by the same path as any answer.
+    // Whether the code can work was read from its own field, not `taking`, which is Claude's driver's.
+    if (isByCode(body)) {
+      const away = bridgeStale(hbTx, now)
+      if (away || !mayOpenIn({ site }, active.docs.map(slotOf), limits, siteParallel)) {
+        tx.create(ref, { route, body: { ...body, deadline_ms: null }, requestId: rid, status: 'cancelled', error: { code: 'cancelled', message: away ? CODE_AWAY_LINE : CODE_BUSY_LINE, detail: { kind: CODE_KIND } }, createdAt: at, finishedAt: at, expireAt: Timestamp.fromMillis(now + 24 * 3600_000), turn })
+        return 'cancelled' as const
+      }
+    } else
     if (owner.exists && (route === 'video' ? bridgeStale(hbNow, now) : bridgeAway(hbNow, now))) {
       tx.create(ref, { route, body: route === 'video' ? body : { ...body, deadline_ms: null }, requestId: rid, status: 'expired', error: { code: 'expired', message: awayLine(hbNow) }, createdAt: at, finishedAt: at, expireAt: Timestamp.fromMillis(now + 24 * 3600_000), turn, ...laneField })
       return 'expired' as const
@@ -1153,6 +1167,19 @@ export async function closeRequest(db: Firestore, ref: DocumentReference, status
     const s = r.get('status') as string | undefined
     if (!r.exists || !s || TERMINAL.has(s)) return false
     tx.update(ref, { status, error: { code: status, message: why, ...(kind ? { detail: { kind } } : {}) }, finishedAt: Timestamp.now() })
+    return true
+  })
+}
+
+/**
+ * §15.30 close a request for the code that no computer has taken: only while it is `open` with no `startedAt`. False when it was taken in the
+ * meantime (its answer is then waited for) or is closed already.
+ */
+export async function closeUntakenCode(db: Firestore, ref: DocumentReference): Promise<boolean> {
+  return db.runTransaction(async (tx) => {
+    const r = await tx.get(ref)
+    if (!r.exists || r.get('status') !== 'open' || r.get('startedAt') || !isByCode(r.get('body'))) return false
+    tx.update(ref, { status: 'cancelled', error: { code: 'cancelled', message: CODE_UNTAKEN_LINE, detail: { kind: CODE_KIND } }, finishedAt: Timestamp.now() })
     return true
   })
 }
@@ -1197,6 +1224,11 @@ export async function dispatch(db: Firestore, uid: string, now = Date.now()): Pr
   const merged = mergedReaderOn()
   for (const d of active) {
     if (d.get('status') !== 'open' || d.get('startedAt')) continue
+    // §15.30 a request for the code has its own, shorter wait (a waiting leg closes it first; this is for one that is gone).
+    if (isByCode(d.get('body'))) {
+      if (now - (msOf(d.get('openedAt')) ?? msOf(d.get('createdAt')) ?? now) >= CODE_UNTAKEN_MS) await closeUntakenCode(db, d.ref)
+      continue
+    }
     if (!read) {
       if (merged) {
         const names = new Set<string>()
@@ -1709,6 +1741,8 @@ function outcomeOnly(r: Record<string, unknown>): BridgeOutcome {
     const own = programErrorLine(site, { code, kind, message: e && typeof e === 'object' && typeof e.message === 'string' ? e.message : undefined, line: said })
     if (own) return { ok: false, text: '', error: own, record }
   }
+  // §15.30 our own close of a request the code never took: not a cancelled turn.
+  if (kind === CODE_KIND && (status === 'cancelled' || (status === 'error' && code === 'unavailable'))) return { ok: false, text: '', error: codePassedLine(e && typeof e === 'object' && typeof e.message === 'string' ? e.message : undefined), record }
   if (status === 'cancelled') return { ok: false, text: '', error: `bridge: ${line}`, aborted: true, record }
   return { ok: false, text: resp.text.length <= BRIDGE_REPLY_MAX ? resp.text : '', error: `bridge: ${line}`, record }
 }
@@ -1803,9 +1837,14 @@ export function watchRequest(ref: DocumentReference, db: Firestore): { closed: P
   let early: NodeJS.Timeout | undefined
   // Checking while the request is open and untaken; off once it is taken, closed, or the wait stops.
   let checking = false
+  // §15.30 a request for the code is closed by us when it is still untaken 60 s after it opened.
+  let untakenMs = NOT_TAKEN_MS
+  let code: NodeJS.Timeout | undefined
   const stopEarly = () => {
     checking = false
     clearTimeout(early)
+    clearTimeout(code)
+    code = undefined
   }
   const stop = () => {
     unsub?.()
@@ -1845,6 +1884,10 @@ export function watchRequest(ref: DocumentReference, db: Firestore): { closed: P
           arm((d.deadlineAt as Timestamp | undefined)?.toMillis())
           if (d.status === 'open' && !d.startedAt) {
             untakenSince = msOf(d.openedAt)
+            if (isByCode(d.body) && !code) {
+              untakenMs = CODE_UNTAKEN_MS
+              code = setTimeout(() => void closeUntakenCode(db, ref).catch(() => {}), Math.max(0, (untakenSince ?? msOf(d.createdAt) ?? Date.now()) + CODE_UNTAKEN_MS - Date.now()))
+            }
             armEarly(untakenSince)
           } else {
             untakenSince = undefined
@@ -1858,7 +1901,7 @@ export function watchRequest(ref: DocumentReference, db: Firestore): { closed: P
       },
     )
   })
-  const holdUntil = () => (untakenSince ? untakenSince + NOT_TAKEN_MS + 5_000 : undefined)
+  const holdUntil = () => (untakenSince ? untakenSince + untakenMs + 5_000 : undefined)
   return { closed, stop, holdUntil }
 }
 

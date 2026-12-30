@@ -54,10 +54,12 @@ const COMPUTER = 'This computer is a small one inside a browser tab. Listing /pr
 /** The same of Lifo. */
 const LIFO = 'This computer is a small one inside a browser tab. A command that never ends freezes it. It has no git, no Python, and its node runs script files and -e, but not --test, --input-type or a script from standard input. Packages are not installed and cannot be, so what needs them, such as a build, does not run here.'
 
+const WHOLE = 'The project is complete in the current folder and your request is complete as given: neither the rest of this computer nor the web has more of them. Every step uses up free calls of the person who asked, so take no more than the change needs.'
+
 /** What a harness can't know by itself. Its search tools ask who calls; without the answer it goes looking for it in its small computer. */
 export function factsOf(job: Work['job'], now: Date, zone: string, session: string = SESSION, { most = MAX_WORK_MS, froze, lifo }: { most?: number; froze?: string; lifo?: boolean } = {}): string {
   const web = `If a web tool asks for a session id, it is ${session}; the model name is ${MODEL_NAME}.`
-  if (job !== 'answer') return `${lifo ? LIFO : COMPUTER}${froze ? ` An earlier try ended when it froze at this step, so go another way there: ${froze}.` : ''} ${web} You are stopped after ${Math.floor(most / 60_000)} minutes, and an unfinished change is of little use: be done, checks included, within ${Math.floor(most / 90_000)}. Your last answer goes to the person who asked, who doesn't see the code: one or two plain sentences.`
+  if (job !== 'answer') return `${lifo ? LIFO : COMPUTER}${froze ? ` An earlier try ended when it froze at this step, so go another way there: ${froze}.` : ''} ${WHOLE} ${web} You are stopped after ${Math.floor(most / 60_000)} minutes, and an unfinished change is of little use: be done, checks included, within ${Math.floor(most / 90_000)}. Your last answer goes to the person who asked, who doesn't see the code: one or two plain sentences.`
   return `It is ${now.toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long', timeZone: zone })} (${zone}). ${COMPUTER} ${web} Link the web pages an answer rests on.`
 }
 
@@ -190,6 +192,8 @@ export async function runHarness(pod: Computer, work: Work, harness: BrowserHarn
   relay.onCall = undefined
   relay.ending = ran.catch(() => undefined)
   relay.left = code === -1
+  // With a model's answer still on its way it can't have ended by itself: its small computer ended it.
+  if (relay.calling) endRelay(relay, 'limit')
   if (relay.over === 'stopped') throw new WorkFailed('stopped', 'Stopped.')
   const late = new Promise<undefined>((go) => relay.left && setTimeout(() => go(undefined), read))
   const diffs = asked

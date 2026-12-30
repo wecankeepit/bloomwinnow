@@ -239,10 +239,10 @@ export async function pairedNodeNames(r: BridgeReader, uid: string): Promise<str
   return names.length ? names : [DEFAULT_NODE]
 }
 
-/** Every paired node's own heartbeat and catalogs, unmerged. */
-export async function readNodes(r: BridgeReader, uid: string): Promise<NodeRead[]> {
+/** Read every paired node's documents and merge them (MERGED_READER on). `only`: the surfaces whose identities/ document is read. */
+export async function readMerged(r: BridgeReader, uid: string, now: number, only?: ReadonlyArray<string>): Promise<Merged> {
   const names = await pairedNodeNames(r, uid)
-  return Promise.all(names.map(async (node): Promise<NodeRead> => {
+  const reads = await Promise.all(names.map(async (node): Promise<NodeRead> => {
     const hb = await r.doc(nodeHeartbeat(uid, node))
     if (hb) return { node, hb, catalogs: await r.docs(nodeCatalogs(uid, node)) }
     if (node === DEFAULT_NODE) {
@@ -251,11 +251,6 @@ export async function readNodes(r: BridgeReader, uid: string): Promise<NodeRead[
     }
     return { node, hb: undefined, catalogs: [] }
   }))
-}
-
-/** Read every paired node's documents and merge them (MERGED_READER on). `only`: the surfaces whose identities/ document is read. */
-export async function readMerged(r: BridgeReader, uid: string, now: number, only?: ReadonlyArray<string>): Promise<Merged> {
-  const reads = await readNodes(r, uid)
   const surfaces = new Set<string>()
   for (const n of reads) for (const c of n.catalogs) if (!only || only.includes(c.id)) surfaces.add(c.id)
   const identities = new Map<string, unknown>()

@@ -93,8 +93,6 @@ export interface SubCandidate {
   /** §15.18 asked at its default on a surface that does not take one yet: why its level 3 was used instead (insteadLine). */
   instead?: string
   vendor?: string | null
-  /** §15.30 the Gemini app worked by code (codeseat.ts): the most characters it takes, and why it goes before Antigravity. Never placed with the others. */
-  byCode?: { maxChars: number; why: string }
 }
 
 /** §15.16 one respond sent to a candidate: `allowance` (the plan was used up; the seat moved on), `node_lost` (the node that took it stopped answering; the seat moved on, multi-node phase 0), `answered`, or `failed` (any other end; the seat stays). */
@@ -482,8 +480,6 @@ export interface Event {
     site: string
     mode: string
     placement?: { group: string; candidates: string[]; sentFor: string }
-    /** §15.30 the request was for onebrowser's code alone. */
-    driver?: 'code'
     surface?: string
     passedOver?: Array<{ site: string; reason: string }>
     /** §14.7a the effort this request asked for (the seat's, or the mode's middle value); compare with `by.effort`. */

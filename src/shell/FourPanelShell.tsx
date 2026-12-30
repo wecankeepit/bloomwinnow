@@ -174,7 +174,7 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
   }
 
   const renderers: Record<Side, (info: PanelInfo) => ReactNode> = { L: left, T: top, R: right, B: bottom }
-  const names: Record<Side, string> = { L: 'left', T: 'top', R: 'right', B: 'bottom' }
+  const names: Record<Side, string> = { L: 'history', T: 'models', R: 'right panel', B: 'prompt' }
 
   const info = (side: Side): PanelInfo => ({
     side,
@@ -191,7 +191,7 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
     <button
       key={side}
       type="button"
-      aria-label={`${sizes[side] > 0 ? 'close' : 'open'} ${names[side]} panel`}
+      aria-label={`${sizes[side] > 0 ? 'close' : 'open'} ${names[side]}`}
       className="flex shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted"
       style={{
         width: m.tab,
@@ -203,6 +203,8 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
       onPointerMove={onPointerMove}
       onPointerUp={endDrag(true)}
       onPointerCancel={endDrag(false)}
+      // A key or an assistant presses without a pointer.
+      onClick={(e) => { if (e.detail === 0) toggle(side) }}
     >
       {Icon(side)}
     </button>
@@ -211,7 +213,7 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
   return (
     <div ref={rootRef} className="fixed inset-x-0 top-0 overflow-hidden select-none bg-background text-foreground" style={{ bottom: 'var(--wikiware-room, 0px)' }}>
       {/* main; the box at the foot of the page puts its answers at the end of it (src/wikiwareBox.ts) */}
-      <div id="results" className="absolute overflow-auto" style={{ ...mainRect, zIndex: 0 }}>
+      <div id="results" role="main" className="absolute overflow-auto" style={{ ...mainRect, zIndex: 0 }}>
         {W > 0 && main(mainInfo)}
       </div>
 
@@ -221,7 +223,8 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
           key={side}
           className={`absolute overflow-auto bg-background ${BORDER[side]}`}
           style={{ ...panelStyle[side], zIndex: Z[side] }}
-          aria-label={`${names[side]} panel`}
+          role="region"
+          aria-label={names[side]}
           aria-hidden={sizes[side] === 0}
         >
           {sizes[side] > 0 && renderers[side](info(side))}

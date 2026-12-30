@@ -13,11 +13,15 @@ type Said = { id: number; status: number; headers: Array<[string, string]> } | {
 
 /** The page's side: `out` answers. */
 export function serveFetch(port: Wire, out: Out): void {
+  const open = new Map<number, AbortController>()
   port.onmessage = async (e: MessageEvent) => {
+    if ('off' in e.data) return open.get(e.data.off)?.abort()
     const { id, url, method, headers, body } = e.data as Ask
+    const cut = new AbortController()
+    open.set(id, cut)
     const say = (m: Said) => port.postMessage(m)
     try {
-      const r = await out(url, { method, headers, ...(body ? { body } : {}) })
+      const r = await out(url, { method, headers, signal: cut.signal, ...(body ? { body } : {}) })
       say({ id, status: r.status, headers: [...r.headers] })
       if (r.body) for (const from = r.body.getReader(); ; ) {
         const { done, value } = await from.read()
@@ -27,6 +31,8 @@ export function serveFetch(port: Wire, out: Out): void {
       say({ id, end: true })
     } catch (error) {
       say({ id, failed: String((error as Error)?.message ?? error) })
+    } finally {
+      open.delete(id)
     }
   }
 }
@@ -55,7 +61,7 @@ export function fetchOver(port: Wire): typeof fetch {
         }
       }
       if (r.signal.aborted) return fail(r.signal.reason)
-      r.signal.addEventListener('abort', () => fail(r.signal.reason), { once: true })
+      r.signal.addEventListener('abort', () => (open.has(id) && port.postMessage({ off: id }), fail(r.signal.reason)), { once: true })
       open.set(id, (m) => {
         if ('status' in m) {
           const stream = new ReadableStream<Uint8Array>({ start: (c) => void (into = c), cancel: () => void open.delete(id) })

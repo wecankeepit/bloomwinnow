@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { HttpsError } from 'firebase-functions/v2/https'
 import { today } from './quota.js'
-import { SITES } from './sites.js'
+import { SITES, VISITORS_OWN } from './sites.js'
 
 export const CLIENT_SITES = true
 
@@ -29,7 +29,7 @@ export const forceSiteOwnTools = (on: boolean | undefined): void => {
 export const siteOwnToolsOn = (): boolean => forcedOwnTools ?? SITE_OWN_TOOLS
 
 export const siteNamed = (address: unknown, sites: Record<string, ClientSite> = SITES): string | undefined =>
-  BOX_PAGES.includes(address) ? (sites.box ? 'box' : undefined) : typeof address === 'string' ? Object.entries(sites).find(([, s]) => s.origins.includes(address))?.[0] : undefined
+  BOX_PAGES.includes(address) ? (sites.box ? 'box' : undefined) : typeof address === 'string' ? (Object.entries(sites).find(([, s]) => s.origins.includes(address)) ?? Object.entries(VISITORS_OWN).find(([, origins]) => origins.includes(address)))?.[0] : undefined
 
 export interface ClientSite {
   /** Exact `Origin` header values (scheme and host, no path, no trailing slash). */
@@ -39,6 +39,8 @@ export interface ClientSite {
    * right key a request is no request of the site's. A site asked from its visitors' browsers can keep no key and has none here.
    */
   keyHash?: string
+  /** For a site asked from its visitors' browsers, whose own server still gets them tickets (work.ts): that server's key, as `keyHash`, but good for tickets alone. */
+  ticketKeyHash?: string
   /** Runs a day (UTC), all visitors together. */
   dailyCap: number
   visitorRuns?: number
@@ -169,8 +171,17 @@ export interface SiteRef {
   /** The runs a day this visitor's own quota allows on this site: the site's `visitorRuns`, or an open trial's `runs` for a listed uid. */
   visitorRuns?: number
 }
-const showsKey = (s: ClientSite, key: unknown): boolean =>
-  !s.keyHash || (typeof key === 'string' && key.length <= 200 && timingSafeEqual(createHash('sha256').update(key).digest(), Buffer.from(s.keyHash, 'hex')))
+const isKey = (hash: string, key: unknown): boolean => typeof key === 'string' && key.length <= 200 && timingSafeEqual(createHash('sha256').update(key).digest(), Buffer.from(hash, 'hex'))
+const showsKey = (s: ClientSite, key: unknown): boolean => !s.keyHash || isKey(s.keyHash, key)
+
+/** The approved site whose own server asks for a ticket (§19), by its key: an address alone is anybody's word. */
+export function ticketSiteOf(origin: unknown, key: unknown, sites: Record<string, ClientSite> = SITES): string | undefined {
+  if (!clientSitesOn() || typeof origin !== 'string') return undefined
+  return Object.entries(sites).find(([, s]) => {
+    const hash = s.ticketKeyHash ?? s.keyHash
+    return s.origins.includes(origin) && !!hash && isKey(hash, key)
+  })?.[0]
+}
 
 export function siteOfOrigin(origin: unknown, o: { /** The request's X-Site-Key header. */ key?: unknown; on?: boolean; sites?: Record<string, ClientSite>; harnesses?: boolean; uid?: string; now?: number } = {}): SiteRef | undefined {
   if (!(o.on ?? clientSitesOn()) || typeof origin !== 'string' || !origin || isHomeOrigin(origin)) return undefined

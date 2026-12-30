@@ -241,7 +241,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
         </>
       )}
       {onRemove && (
-        <button type="button" onClick={onRemove} aria-label="remove peer" className={CARET}>
+        <button type="button" onClick={onRemove} aria-label={`remove ${modelText}`} className={CARET}>
           <X size={12} />
         </button>
       )}

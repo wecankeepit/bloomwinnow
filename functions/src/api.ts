@@ -27,15 +27,14 @@ import { STREAM_NOT_YET, bareRoot, completionOf, modelList, notYet, pickIds, pic
 import { API_STREAM, DIRECT_DEADLINE_MS, DIRECT_MAX_WAIT_S, STREAM_END_MS, STREAM_ONLY_DIRECT, directPath, streamChat, streamEvents, watchRun, type StreamRes, type Watch } from './stream.js'
 import { findEntry } from './catalog-sources.js'
 import { API_FILL, listsWithin, modelsView, shapeCouncil, stopOf } from './apiseats.js'
-import { GEMINI_SITE, NOT_PAIRED, PROGRAM_KIND, PROGRAM_SEATS, bridgeProblem, geminiPictureTurn, limitsOf, modeOf, siteOfRoot, surfaceName, type SiteCatalog } from './bridgeseats.js'
-import { dbReader, mergedReaderOn, readCatalog, readCatalogs, readHeartbeat, readNodes } from './bridgemerge.js'
-import { HELD_SITES, HELD_SURFACES, NO_TOOLS_AT_ALL, asCatalog, isProgram, listsNone, noToolsSurface, noToolsWhy } from './programseats.js'
+import { GEMINI_SITE, NOT_PAIRED, PROGRAM_KIND, PROGRAM_SEATS, bridgeProblem, geminiPictureTurn, limitsOf, siteOfRoot, surfaceName, type SiteCatalog } from './bridgeseats.js'
+import { dbReader, readCatalog, readCatalogs, readHeartbeat } from './bridgemerge.js'
+import { HELD_SURFACES, NO_TOOLS_AT_ALL, asCatalog, isProgram, listsNone, noToolsSurface, noToolsWhy } from './programseats.js'
 import { siteOwnToolsOn } from './clientsites.js'
-import { SURFACE_OF, channelPlans, frontAskOf, simpleCouncil, simpleView, waitingOf, type FrontAsk, type NotCounted, type Plan, type Waiting } from './simpleask.js'
+import { SURFACE_OF, channelPlans, frontAskOf, simpleCouncil, simpleView, waitingOf, type FrontAsk, type NotCounted, type Waiting } from './simpleask.js'
 import { deleteHeld, deleteRun, keepDeps, type KeepDeps } from './keepdelete.js'
 import { keepMarkerPath } from './keepruns.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, GENERAL_ASK, PICTURE, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, windowsOf, type Privacy } from './frontdoor.js'
-import { CODE_ELSE, CODE_MODE, CODE_SITE, GEMINI_BY_CODE, appInstead, codeReady } from './codeseat.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, GENERAL_ASK, PICTURE, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
 import { PICTURE_WORDS, isPictureBody, isPictureRun, pictureAskOf, pictureOf, pictureOrder, pictureSeatAt, pictureSites, pictureView, type PictureSeat } from './picture.js'
 import { ImagesError, fetchImages, filesNotTaken, imagesProblem, needOf, noPlanTakesLine, type FetchedImage, type FileFacts, type ImageFetch, type ImageNeed } from './askimages.js'
 import { storageBlobs, type Blobs } from './artifacts.js'
@@ -59,7 +58,7 @@ import { PAYMENTS_PROFILE, heldKinds, resolveScheme, type ResolvedScheme } from 
 import { readOwnSpend, sealSecretOpt } from './paidkey.js'
 import { readProfile } from './sealed.js'
 import { API_FALLBACK, API_SUB, councilPriority, isSubSeat, providerOf, resolveSub, type Asked as SubAsked, type Sub } from './subseats.js'
-import { DEFAULT_SUBS, isSubsSeat, resolveSubs, dealPlans, seatProblem, sitOn, withCode, type SubsAsked } from './subfallback.js'
+import { DEFAULT_SUBS, isSubsSeat, resolveSubs, dealPlans, seatProblem, sitOn, type SubsAsked } from './subfallback.js'
 import { MAX_PEERS, RUNNER_HARNESSES, rootVia, startTurn, stopTurn } from './run.js'
 import { API_MCP, API_TIMEOUT_S, MCP_TIMEOUT_S, mcpBaseOf } from './mcpwire.js'
 // §15.17 used only inside the handler: mcp.ts imports this module back (startRun, readRun, waitFor).
@@ -168,7 +167,7 @@ async function resolveSubSeats(db: Firestore, uid: string, raw: unknown, sub: bo
     if (many(p)) {
       const r = await resolveSubs(p as Record<string, unknown>, all, catalog, cp.priority, { programs, ...(defaultOrder ? { defaultOrder } : {}), vendors: !!o.front || !!o.grades, ...(o.front?.images ? { files: true as const } : {}), ...(o.front?.backup ? { backup: true as const } : {}), skip: subsSkip(db, uid, { programs, thinking, alone: peers.length === 1 && !o.grades, later: !!o.later, ...(o.ownAccount ? { ownAccount: true as const, promptChars: o.promptChars, ...(o.attached ? { attached: o.attached } : {}) } : {}), ...(o.front ? { front: { ...o.front, hb: frontHb } } : {}) }) })
       if ('refuse' in r) throw new HttpsError('invalid-argument', `peer ${id}: ${r.refuse}`)
-      asked.set(i, o.front?.byCode ? withCode(r.asked, o.front.byCode) : r.asked)
+      asked.set(i, r.asked)
       out.push(r.seat)
       continue
     }
@@ -227,8 +226,6 @@ export interface FrontOpts {
   backup?: true
   /** §15.28 A `tools: "none"`: a candidate is a program whose catalog lists `none` (noToolsSurface), or it is passed over in words. */
   tools?: 'none'
-  /** §15.30 the Gemini app by code goes before the one seat's candidates. */
-  byCode?: { maxChars: number; why: string }
 }
 
 /** startCouncil's options beyond the switches: §15.16 API_FALLBACK and PROGRAM_SEATS as a test wants them, and whether the turn joins a conversation (`cid`). */
@@ -505,38 +502,13 @@ export async function startRun(db: Firestore, who: ApiCaller, body: Record<strin
 /** §15.18 what POST /v1/ask takes (§15.19 adds FRONT_FIELDS while FRONT_DOOR is on). */
 export const ASK_TAKES = ['prompt', 'panel', 'level', 'channel', 'wait'] as const
 
-/**
- * §15.30 whether a simple ask goes to the Gemini app by code first (codeseat.ts), with what onebrowser takes and why; undefined: as without it.
- * Only a single plain text ask (no level, images, schema, `tools`, `keep: false`, `no_train`, nor a caller who named the programs) whose turn it is
- * at Google in the order: Google's Antigravity is the first plan that can take a seat, or would be but for its allowance.
- */
-async function codeFor(
-  db: Firestore,
-  uid: string,
-  ask: FrontAsk,
-  x: { images: boolean; order: readonly Sub[]; plans: ReadonlyArray<Plan>; out: ReadonlyArray<NotCounted>; catalogs: SiteCatalog[]; hb: Record<string, unknown> | undefined },
-  now = Date.now(),
-): Promise<{ maxChars: number; why: string } | undefined> {
-  if (ask.channel !== 'cli' || (ask.cliNamed && !ask.general) || ask.firstWord === CODE_ELSE) return undefined
-  if (ask.panel !== 1 || ask.crowdMax !== undefined || ask.level !== undefined || x.images || ask.outputSchema || ask.tools || ask.keep === false || ask.privacy === 'no_train') return undefined
-  const first = x.plans[0]
-  if (!first || HELD_SITES.has(CODE_SITE)) return undefined
-  const spent = x.out.some((n) => n.sub === 'google' && n.site === CODE_ELSE && n.wait?.kind === 'allowance') && x.order.includes('google') && x.order.indexOf('google') < x.order.indexOf(first.sub)
-  if (!spent && !(first.sub === 'google' && first.surfaces.some((s) => s.site === CODE_ELSE))) return undefined
-  if (!modeOf(x.catalogs.find((c) => c.site === CODE_SITE), CODE_MODE)) return undefined
-  const why = appInstead(windowsOf(x.hb, CODE_ELSE), windowsOf(x.hb, CODE_SITE), now, { out: spent })
-  if (!why || !mergedReaderOn()) return undefined
-  const ready = codeReady(await readNodes(dbReader(db), uid), now)
-  return ready && ask.prompt.length <= ready.maxChars ? { maxChars: ready.maxChars, why } : undefined
-}
-
 export async function startAsk(
   db: Firestore,
   who: ApiCaller,
   ask: FrontAsk,
   d: StartDeps,
   starting: () => void = () => {},
-  o: { programsOn?: boolean; front?: boolean; imagesOn?: boolean; /** §15.30 GEMINI_BY_CODE (tests pass their own). */ byCodeOn?: boolean; /** §15.28 A ASK_NO_TOOLS (tests pass their own). */ noToolsOn?: boolean; /** §15.28 B ASK_KEEP (tests pass their own). */ keepOn?: boolean; fetchFn?: ImageFetch; blobs?: Blobs; confirmed?: ReadonlySet<Sub>; /** §15.20 images already in hand (a video's contact sheets, made here): not fetched from links, and checked as fetched ones are. */ fetched?: FetchedImage[]; /** §15.20 a video's contact sheets: only these plans, in this order. */ only?: readonly Sub[]; /** §15.20 a video ask's `avoid`: these plans are left out. */ avoid?: readonly Sub[]; /** §15.20 the contact sheets after a Google content refusal: Hermes is asked at backuppick.ts's model. */ backup?: boolean; /** §15.20 a video's contact sheets: the plans not counted now, and why, are kept on the turn (`leftOut`), so the job can say why a plan was not asked. */ noteOut?: boolean } = {},
+  o: { programsOn?: boolean; front?: boolean; imagesOn?: boolean; /** §15.28 A ASK_NO_TOOLS (tests pass their own). */ noToolsOn?: boolean; /** §15.28 B ASK_KEEP (tests pass their own). */ keepOn?: boolean; fetchFn?: ImageFetch; blobs?: Blobs; confirmed?: ReadonlySet<Sub>; /** §15.20 images already in hand (a video's contact sheets, made here): not fetched from links, and checked as fetched ones are. */ fetched?: FetchedImage[]; /** §15.20 a video's contact sheets: only these plans, in this order. */ only?: readonly Sub[]; /** §15.20 a video ask's `avoid`: these plans are left out. */ avoid?: readonly Sub[]; /** §15.20 the contact sheets after a Google content refusal: Hermes is asked at backuppick.ts's model. */ backup?: boolean; /** §15.20 a video's contact sheets: the plans not counted now, and why, are kept on the turn (`leftOut`), so the job can say why a plan was not asked. */ noteOut?: boolean } = {},
 ): Promise<{ cid: string; tid: string }> {
   const { uid } = who
   const front = o.front ?? FRONT_DOOR
@@ -653,8 +625,6 @@ export async function startAsk(
     const left1 = out.length ? `; not counted now: ${out.map((x) => `${x.name} (${x.sub}): ${x.why}`).join('; ')}` : ''
     throw new HttpsError('invalid-argument', `crowd synthesize needs at least 2 of your plans on the ${ask.channel} channel that can take a seat now; only ${plans[0]!.sub} can${left1}`)
   }
-  // §15.30 a single text ask at Google's place in the order may go to the Gemini app first.
-  const byCode = front && (o.byCodeOn ?? GEMINI_BY_CODE) ? await codeFor(db, uid, ask, { images: fetched.length > 0, order: kept, plans, out, catalogs, hb }) : undefined
   const c = simpleCouncil(ask.crowdMax !== undefined ? { ...ask, panel: Math.min(ask.crowdMax, plans.length || ask.crowdMax) } : ask, plans, out)
   // §15.18 no plan now, only for a while (allowance out, or down): 503 `unavailable`, with the reason and the earliest reset.
   if ('refuse' in c && c.wait) throw new HttpsError('unavailable', c.refuse, c.wait)
@@ -681,7 +651,7 @@ export async function startAsk(
   const prompt = ask.outputSchema ? schemaPrompt(ask.prompt, ask.outputSchema) : ask.prompt
   // §15.19 "interactive work always goes first": a held batch ask of this account waits a pass after an interactive one.
   if ((ask.urgency ?? 'interactive') === 'interactive') await markInteractive(db, uid).catch(() => {})
-  if (!fetched.length) return startRun(db, who, { prompt, council: c.council }, d, starting, { front: { ...frontOpts!, ...(byCode ? { byCode } : {}) }, ask: meta })
+  if (!fetched.length) return startRun(db, who, { prompt, council: c.council }, d, starting, { front: frontOpts!, ask: meta })
   // §15.19 D the images go where a page upload goes (§13.9: uploads/{uid}/{uploadId}, then the first leg stores them as the turn's
   // attachments and §14.9 copies them to the outbox), in the caller's order; removed again when the run does not start.
   const blobs = o.blobs ?? storageBlobs()

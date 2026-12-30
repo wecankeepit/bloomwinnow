@@ -11,7 +11,6 @@ import { startSite } from './wikiware/site.js'
 export const startBox = () =>
   startSite({
     name: 'bloomwinnow',
-    site: 'bloomwinnow',
     server: 'https://us-central1-your-project-id.cloudfunctions.net/wikiware',
     room: 'site',
     gateway: BLOOMWINNOW,

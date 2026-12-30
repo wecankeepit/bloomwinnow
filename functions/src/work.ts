@@ -16,7 +16,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore'
 import { logger } from 'firebase-functions'
 import { onRequest } from 'firebase-functions/v2/https'
 import type { ModelEntry } from './catalog-types.js'
-import { CLIENT_SITES, SITES, corsFor, siteOfOrigin } from './clientsites.js'
+import { CLIENT_SITES, corsFor, ticketSiteOf } from './clientsites.js'
 import { today } from './quota.js'
 import { countRun, isJob, plan, rank, readRows, type Pair } from './workrank.js'
 import { GOOGLE_AI_STUDIO_KEY, HOSTS, secretValue } from './sources.js'
@@ -156,11 +156,11 @@ export async function workAnswer(req: { method?: string; path: string; query?: R
   }
   if (req.method !== 'POST') return { status: 405 }
   if (req.path === '/ticket') {
-    const site = siteOfOrigin(req.origin, { key: req.siteKey })
-    if (!site || !SITES[site.name]?.keyHash) return refuse(403, 'site')
+    const site = ticketSiteOf(req.origin, req.siteKey)
+    if (!site) return refuse(403, 'site')
     if (!d.key()) return refuse(503, 'models')
     const now = d.now()
-    const ticket = await newTicket(d.db, site.name, now)
+    const ticket = await newTicket(d.db, site, now)
     return ticket ? { status: 200, body: { ticket, calls: TICKET_CALLS, until: now + TICKET_MS } } : refuse(429, 'day')
   }
   const ticket = typeof req.authorization === 'string' ? /^Bearer (\S{1,100})$/.exec(req.authorization)?.[1] : undefined

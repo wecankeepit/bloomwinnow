@@ -5,7 +5,7 @@
 import pi, { type Adapter } from '../../runner/adapters/pi.mjs'
 import type { Turn } from './council'
 import type { Job } from './protocol'
-import { KILO, WORK, type Relay, type Served } from './relay'
+import { KILO, WORK, spentLast, type Relay, type Served } from './relay'
 
 /** A harness that runs in BrowserPod as published: Node programs without native parts. The runner's own adapter says how it is started and read. */
 export interface BrowserHarness {
@@ -61,7 +61,8 @@ export function planOf(pairs: readonly Pair[], ticket: string | undefined): Plan
 export async function readPlan(job: Job, ticket: string | undefined): Promise<Plan | undefined> {
   const r = await fetch(`${WORK}/plan?job=${job}&harnesses=${BROWSER_HARNESSES.map((h) => h.adapter.id).join()}`)
   if (!r.ok) throw new Error(`bloomwinnow did not say which AI to use (${r.status})`)
-  return planOf(((await r.json()) as { pairs: Pair[] }).pairs, ticket)
+  const plan = planOf(((await r.json()) as { pairs: Pair[] }).pairs, ticket)
+  return plan && { ...plan, models: spentLast(plan.models) }
 }
 
 /** A finished run whose result can still be counted. */

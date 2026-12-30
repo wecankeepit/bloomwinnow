@@ -13,6 +13,16 @@ const lonelyEntry: Plugin = {
   },
 }
 
+const longPrograms: Plugin = {
+  name: 'long-programs',
+  transform(code, id) {
+    if (!/@lifo-sh\/core\/dist\/index-[^/]+\.js$/.test(id)) return undefined
+    const parts = code.split(/(?<=let rt = Be \+ |rt = Date\.now\(\) \+ )6e5\b/)
+    if (parts.length !== 3) this.error('Lifo has changed: where it ends a program after ten minutes is no longer found')
+    return { code: parts.join('36e5'), map: null }
+  },
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   // The page, and the window a site opens to use a visitor's own subscriptions (run contract §17), and the frame in which a coding harness works (§19).
@@ -20,7 +30,7 @@ export default defineConfig({
   // Named, because its file gets a header of its own (firebase.json).
   worker: {
     format: 'es',
-    plugins: () => [lonelyEntry],
+    plugins: () => [lonelyEntry, longPrograms],
     rollupOptions: { output: { entryFileNames: 'assets/box-worker-[hash].js', manualChunks: (id) => (id.endsWith('/box-linux.ts') ? 'box-linux' : undefined), banner: '/*! Contains @lifo-sh/core 0.11.1, MIT License, by Sanket Sahu, https://github.com/lifo-sh/lifo */' } },
   },
 })

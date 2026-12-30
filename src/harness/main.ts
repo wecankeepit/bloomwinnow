@@ -1,13 +1,14 @@
 /** The page /work-on.html, shown in a frame by an approved site (run contract §19). */
 import { mayAsk } from '../ask/protocol'
 import { inEurope } from '../lib/region'
+import { alone } from './alone'
 import { Box } from './box'
 import { runCouncil, seatsOf } from './council'
 import { type BrowserHarness, type Ran, ranOf, readPlan, tell, tellAll } from './pick'
 import { diffOf, patched } from './diff'
 import { Pod } from './pod'
 import { readFromSite, type Job, type Many, type Question, type ToSite, type Change } from './protocol'
-import { MODEL_HOST, endRelay, modelCall, newRelay, type Relay } from './relay'
+import { MODEL_HOST, endRelay, harnessCall, newRelay, type Relay } from './relay'
 import { newestCommit, repoFiles, type RepoFile } from './repo'
 import { turns } from './turns'
 import { SEARCH, searchCall } from './web'
@@ -47,7 +48,7 @@ async function out(url: string, init: RequestInit): Promise<Response> {
   if (url === SEARCH) return searchCall(init)
   const relay = url.startsWith(`${MODEL_HOST}/`) ? slots.get(url.slice(MODEL_HOST.length).split('/')[1]!) : undefined
   if (!relay || typeof init.body === 'undefined') return new Response('not reachable from here', { status: 403 })
-  return modelCall(relay, await new Response(init.body).text(), MAX_CALLS)
+  return harnessCall(relay, await new Response(init.body).text(), MAX_CALLS, fetch, init.signal ?? undefined)
 }
 
 async function computer(harness: BrowserHarness, progress: (say: string) => void): Promise<Pod> {
@@ -180,6 +181,13 @@ async function start(work: Change | Question | Many, send: (m: ToSite) => void):
       const model = council.seats.find((s) => s.seat === (council.writer ?? council.answers[0]!.seat))!.model
       return send({ type: 'bw-done', id: work.id, reply: text, council, by: { harness: harness.adapter.name, model }, place: 'browser', seconds: seconds(), calls: job.relays.reduce((n, r) => n + r.calls, 0), cut: false })
     }
+    if (work.job === 'answer' && work.tools) {
+      progress('A free AI is thinking')
+      const { reply, model, cut } = await alone(work.wish, plan.models, (r) => job.relays.push((relay = r)))
+      now.textContent = 'Done.'
+      // The ranking is of harness and model together, so this says nothing there.
+      return send({ type: 'bw-done', id: work.id, reply, by: { harness: '', model }, place: 'browser', seconds: seconds(), calls: job.relays.reduce((n, r) => n + r.calls, 0), cut })
+    }
     relay.models = [...plan.models]
     let commit: string | undefined
     const done = work.job === 'answer'
@@ -248,7 +256,8 @@ window.addEventListener('message', async (e) => {
     return void (it && tell(it, m.good))
   }
   if (m.type === 'bw-stop') return jobs.get(m.id)?.relays.forEach((r) => endRelay(r, 'stopped'))
-  if (!jobsNow().includes(m.job)) return send({ type: 'bw-failed', id: m.id, kind: 'unsupported', say: 'This browser can’t run a coding harness in a page.' })
+  // One model call needs no computer, so any browser can make it.
+  if (!(home && m.job === 'answer' && m.tools) && !jobsNow().includes(m.job)) return send({ type: 'bw-failed', id: m.id, kind: 'unsupported', say: 'This browser can’t run a coding harness in a page.' })
   if (jobs.has(m.id) || jobs.size >= MOST_JOBS || (m.job === 'change-repo' && [...jobs.values()].some((j) => j.change)))
     return send({ type: 'bw-failed', id: m.id, kind: 'failed', say: m.job === 'change-repo' ? 'One change at a time, please.' : 'Too many questions at once. Wait for an answer first.' })
   await start(m, send)

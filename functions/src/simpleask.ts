@@ -20,8 +20,6 @@ export interface SimpleAsk {
   /** 1 to 5; absent: each harness's own default. */
   level?: number
   channel: Channel
-  /** §15.30 the caller wrote `channel: "cli"` itself: programs only, never the Gemini app in Antigravity's place. */
-  cliNamed?: true
 }
 
 type Refuse = { refuse: string }
@@ -45,7 +43,6 @@ export function simpleAskOf(raw: unknown, takes: readonly string[], where: strin
     panel: given(a.panel) ? (a.panel as number) : DEFAULT_PANEL,
     ...(given(a.level) ? { level: a.level as number } : {}),
     channel: given(a.channel) ? (a.channel as Channel) : DEFAULT_CHANNEL,
-    ...(a.channel === 'cli' ? { cliNamed: true as const } : {}),
   }
 }
 
@@ -249,7 +246,7 @@ export function simpleCouncil(
 // ---------------------------------------------------------------- the answer
 
 type View = Record<string, unknown>
-type Cand = { sub: string; site: string; surface: 'program' | 'web'; route?: string; model?: string; by?: string; instead?: string; byCode?: { why?: string } }
+type Cand = { sub: string; site: string; surface: 'program' | 'web'; route?: string; model?: string; by?: string; instead?: string }
 type SeatView = { id: string; root?: string; model?: string; asked?: { sub?: string; site?: string; surface?: string; priority?: number; harnessDefault?: true; by?: string; candidates?: Cand[]; attempts?: Array<{ site: string; outcome: string; until?: string; reason?: string }> } }
 type Resp = { peerId: string; eventId?: string; model?: string; status?: string; error?: string; sub?: { sub: string; site: string; surface: 'program' | 'web'; fellBack: boolean } }
 type Ev = { id?: string; seq?: number; step?: string; to?: { peerId?: string }; bridge?: { usage?: unknown } }
@@ -274,8 +271,6 @@ export interface AskSeat {
   by?: string
   /** Asked at its default on a surface that does not take one yet: why level 3 was used. */
   instead?: string
-  /** §15.30 answered by the Gemini app in Antigravity's place: why. */
-  why?: string
   fellBack: boolean
   status?: string
   error?: string
@@ -330,7 +325,6 @@ export function simpleView(view: View) {
       ...(model ? { model } : {}),
       ...((cand?.by ?? p.asked?.by) ? { by: cand?.by ?? p.asked?.by } : {}),
       ...(cand?.instead ? { instead: cand.instead } : {}),
-      ...(cand?.byCode?.why ? { why: cand.byCode.why } : {}),
       fellBack: !!r?.sub?.fellBack,
       ...(r?.status ? { status: r.status } : {}),
       ...(r?.error ? { error: r.error } : {}),

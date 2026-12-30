@@ -70,8 +70,8 @@ body {
     left: 0 !important;
     width: 100% !important;
   }
-  [aria-label='top panel'],
-  [aria-label='bottom panel'] {
+  [aria-label='models'],
+  [aria-label='prompt'] {
     left: 0 !important;
     right: 0 !important;
   }

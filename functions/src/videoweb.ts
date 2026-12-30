@@ -111,7 +111,7 @@ export interface VideoWebDeps {
   problem(uid: string, site: string): Promise<string | undefined>
   blobs: Blobs
   /** bridgeseats.enqueue: the request, in the one queue. `lane` (§14.11): a program seat's own (laneOfSeat), none for a web site. */
-  enqueue(uid: string, rid: string, body: RequestBody, turn: { cid: string; tid: string; eventId: string; peerId: string }, lane?: Lane): Promise<'open' | 'queued' | 'exists' | 'expired' | 'cancelled'>
+  enqueue(uid: string, rid: string, body: RequestBody, turn: { cid: string; tid: string; eventId: string; peerId: string }, lane?: Lane): Promise<'open' | 'queued' | 'exists' | 'expired'>
   /** The request's document as stored, or undefined. */
   request(uid: string, rid: string): Promise<Record<string, unknown> | undefined>
   close(uid: string, rid: string, why: string): Promise<boolean>

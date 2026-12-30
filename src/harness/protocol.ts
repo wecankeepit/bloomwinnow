@@ -1,7 +1,7 @@
 /**
  * Run contract §19 "A harness in the visitor's browser": what bloomwinnow's page /work-on.html and the site that shows it say to each other. Pure.
  *
- *   site → page   { type: 'bw-hello' } until answered; { type: 'bw-work', id, job, repo?, commit?, wish, patch?, ticket? }; { type: 'bw-stop', id };
+ *   site → page   { type: 'bw-hello' } until answered; { type: 'bw-work', id, job, repo?, commit?, wish, patch?, tools?, ticket? }; { type: 'bw-stop', id };
  *                 { type: 'bw-outcome', id, good } once it is known whether the result is in the page and does something
  *   page → site   { type: 'bw-ready', can, jobs }; { type: 'bw-progress', id, say }; { type: 'bw-done', id, … }; { type: 'bw-failed', id, kind, say }
  *
@@ -37,6 +37,8 @@ export interface Question {
   id: string
   job: 'answer'
   wish: string
+  /** The question brings all its answer needs: one model call, without a harness, a computer or the web. */
+  tools?: 'none'
   ticket?: string
 }
 export interface Change {
@@ -96,10 +98,11 @@ export function readFromSite(data: unknown): FromSite | undefined {
   if (d.type === 'bw-outcome') return typeof d.good === 'boolean' ? { type: 'bw-outcome', id: d.id, good: d.good } : undefined
   if (d.type === 'bw-stop') return { type: 'bw-stop', id: d.id }
   if (d.type !== 'bw-work' || !JOBS.includes(d.job as Job)) return undefined
-  const { repo, commit, wish, patch, ticket } = d
+  const { repo, commit, wish, patch, tools, ticket } = d
   if (typeof wish !== 'string' || !wish.trim() || wish.length > (d.job === 'change-repo' ? MAX_WISH : d.job === 'council' ? MAX_COUNCIL : MAX_QUESTION)) return undefined
   if (ticket !== undefined && (typeof ticket !== 'string' || !/^[0-9a-f.-]{1,100}$/.test(ticket))) return undefined
-  if (d.job === 'answer') return { type: 'bw-work', id: d.id, job: 'answer', wish, ...(ticket ? { ticket } : {}) }
+  if (d.job === 'answer' && tools !== undefined && tools !== 'none') return undefined
+  if (d.job === 'answer') return { type: 'bw-work', id: d.id, job: 'answer', wish, ...(tools === 'none' ? { tools } : {}), ...(ticket ? { ticket } : {}) }
   if (d.job === 'council') return { type: 'bw-work', id: d.id, job: 'council', wish, ais: Number.isInteger(d.ais) ? Math.min(MAX_AIS, Math.max(2, d.ais as number)) : MAX_AIS, ...(ticket ? { ticket } : {}) }
   if (typeof repo !== 'string' || !new RegExp(`^${REPO_OWNER}/[A-Za-z0-9._-]{1,100}$`).test(repo) || repo.endsWith('/..') || repo.endsWith('/.')) return undefined
   if (commit !== undefined && (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit))) return undefined

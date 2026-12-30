@@ -101,5 +101,5 @@ export interface YtDeps {
   url(path: string): Promise<string>
   remove(path: string): Promise<void>
   /** bridgeseats.enqueue with route `video` in the download lane: the one request. */
-  enqueue(uid: string, rid: string, body: DownloadBody, turn: { cid: string; tid: string; eventId: string; peerId: string }): Promise<'open' | 'queued' | 'exists' | 'expired' | 'cancelled'>
+  enqueue(uid: string, rid: string, body: DownloadBody, turn: { cid: string; tid: string; eventId: string; peerId: string }): Promise<'open' | 'queued' | 'exists' | 'expired'>
 }

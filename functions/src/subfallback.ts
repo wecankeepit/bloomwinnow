@@ -6,7 +6,6 @@ import { ALLOWANCE_KIND, ELSEWHERE_KIND, NODE_LOST, NOT_SERVED_KIND, actingSteps
 import { takesAllFiles, type FileFacts } from './askimages.js'
 import { isProgram, noToolsSurface, programDefaultTools, programModelOf, programSeatProblem, programToolsFor } from './programseats.js'
 import { vendorOf } from './frontdoor.js'
-import { CODE_KIND, CODE_MODE, CODE_SITE } from './codeseat.js'
 import { BACKUP_SITES, backupPick } from './backuppick.js'
 import type { CouncilSnapshot, Peer, SubAttempt, SubCandidate } from './run-types.js'
 
@@ -183,15 +182,6 @@ export async function resolveSubs(
 }
 
 /**
- * §15.30 the Gemini app by code put before a seat's other candidates. The seat itself stays on the first of those, which is what the start checks;
- * each leg then begins on the first candidate, as it does for every such seat.
- */
-export const withCode = (asked: SubsAsked, byCode: { maxChars: number; why: string }): SubsAsked => ({
-  ...asked,
-  candidates: [{ sub: 'google', site: CODE_SITE, surface: 'web', route: CODE_MODE, model: HARNESS_DEFAULT, by: 'default', vendor: 'google', byCode }, ...asked.candidates],
-})
-
-/**
  * §17 "The window for a site": the candidates of one seat dealt to a council of up to `seats`. Each seat starts on a plan of its own whose model's
  * vendor no other seat has, in the saved order; the plans left over are every seat's to fall back to. As many seats as there are such plans.
  */
@@ -289,9 +279,9 @@ export function elsewhereOf(b: { site?: unknown; code?: unknown; kind?: unknown 
   return { site: b.site, elsewhere: true }
 }
 
-/** §15.16 how a candidate that did not run is recorded on `asked.attempts`: `node_lost`, or `passed` with the reason (our own close, `elsewhere`, or §15.30 `code`). */
-export function lostAttempt(l: { unserved?: true; elsewhere?: true; byCode?: true }): Pick<SubAttempt, 'outcome' | 'reason'> {
-  return l.byCode ? { outcome: 'passed', reason: CODE_KIND } : l.unserved ? { outcome: 'passed', reason: NOT_SERVED_KIND } : l.elsewhere ? { outcome: 'passed', reason: ELSEWHERE_KIND } : { outcome: 'node_lost' }
+/** §15.16 how a candidate that did not run is recorded on `asked.attempts`: `node_lost`, or `passed` with the reason (our own close, or `elsewhere`). */
+export function lostAttempt(l: { unserved?: true; elsewhere?: true }): Pick<SubAttempt, 'outcome' | 'reason'> {
+  return l.unserved ? { outcome: 'passed', reason: NOT_SERVED_KIND } : l.elsewhere ? { outcome: 'passed', reason: ELSEWHERE_KIND } : { outcome: 'node_lost' }
 }
 
 /** §15.16 the line added to the event that ran out, saying where the seat went. */
@@ -334,8 +324,7 @@ function webBodyKey(at: Peer, cat: SiteCatalog, o: { grounding: boolean }): stri
 }
 
 export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, SiteCatalog>, o: { thinking?: CouncilSnapshot['thinking']; surfaces?: ReadonlySet<'program' | 'web'>; grounding?: boolean; files?: FileFacts[]; /** §15.28 A the ask names `tools: "none"`: placed only when every candidate is a program that truly runs with no tools, and the body's tools are `none`. */ none?: true; report?: { programDefaults?: boolean } } = {}): PlacedCandidate[] | undefined {
-  // §15.30 the Gemini app by code goes as a request of its own, never in a placed list.
-  const all = (seat.asked?.candidates ?? []).filter((c) => !c.byCode)
+  const all = seat.asked?.candidates ?? []
   const on = o.surfaces ?? PLACEMENT_SURFACES
   if (!all.length || all.some((c) => !on.has(c.surface))) return undefined
   if (new Set(all.map((c) => c.surface)).size > 1) return undefined

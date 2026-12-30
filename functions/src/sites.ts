@@ -20,3 +20,6 @@ export const SITES: Record<string, ClientSite> = {
   // Another website goes here the same way, with its own address in `origins`. If its visitors should also be able to ask their own subscriptions,
   // through the window /ask-for.html, its address goes in ASK_SITES (src/ask/protocol.ts) too.
 }
+
+/** Sites without a run of ours: their visitors use their own share of free AI in their browser, or their own accounts, and nothing at this server. A name, and its addresses. */
+export const VISITORS_OWN: Record<string, readonly string[]> = {}

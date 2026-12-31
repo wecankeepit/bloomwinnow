@@ -452,7 +452,7 @@ export function audioBody(note: string | undefined, seat: AudioSeat, cat: SiteCa
   const alone = !seat.program && siteSearchOf(cat, seat.mode).acceptSiteSearch ? `${FILE_ALONE}\n\n` : ''
   const content = schemaPrompt(`${alone}${audioPrompt(note)}`, AUDIO_SCHEMA)
   // A program's request is a program's (programBody: its default tools open the file, no `chat`, no model named); a site's is the web seat's.
-  if (seat.program) return programBody({ site: seat.site, catalog: cat, mode: seat.mode, step: 'respond', seat: { route: seat.mode, tools: undefined, model: undefined, permissions: undefined }, input: [{ role: 'user', content }], files: [file], grounding: false, images: true })
+  if (seat.program) return programBody({ site: seat.site, catalog: cat, mode: seat.mode, step: 'respond', seat: { route: seat.mode, tools: undefined, model: undefined, permissions: undefined }, input: [{ role: 'user', content }], files: [file], grounding: false, images: true, own: true })
   const chat = chatFor('respond', cat, seat.mode, { root: `${seat.site}@bridge`, tools: [] })
   return { site: seat.site, mode: seat.mode, tools: [], ...(chat ? { chat } : {}), input: [{ role: 'user', content }], step: 'respond', deadline_ms: null, ...siteSearchOf(cat, seat.mode), [REQUEST_FILES]: [file] }
 }

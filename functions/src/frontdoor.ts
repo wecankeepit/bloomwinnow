@@ -11,6 +11,8 @@ export const VIDEO_SUB = true
 
 export const VIDEO_YT = true
 
+export const VIDEO_FREE: boolean = true
+
 export const ASK_AUDIO = true
 
 export const GENERAL_ASK = true

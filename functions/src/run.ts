@@ -2766,8 +2766,11 @@ export class Run {
       const files = attached?.files.length ? attached.files.map(({ from: _from, ...f }) => f) : undefined
       // §15.28 A an ask that names `tools: "none"`: every request of it, on every step and every leg, carries `none` (programBody), and is refused below when this leg's catalog no longer lists `none`.
       const noTools = this.turn.api?.ask?.tools === 'none'
+      // §14.11 a council seat's own answer: "The level when none is named" holds for it wherever the question came from (our page, the API, another site over the person's own plans); "Connectors" on a turn from our page alone.
+      const ownAnswer = o.to.role === 'council' && !SURROGATES.has(o.to) && o.recall !== true
+      const pageAnswer = ownAnswer && !this.turn.api && !this.turn.site
       bridgeBody = program
-        ? programBody({ site: bridgeSite, catalog: cat, mode, step: o.step, seat: this.turn.site && !siteOwnToolsOn() ? { ...o.to, tools: [NONE_TOOL] } : o.to, ...(effort ? { effort } : {}), input: seatInput(wire, { recall: o.recall === true }), ...(files ? { files } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', ...(this.turn.api?.ask?.images ? { images: true } : {}), ...(noTools ? { none: true as const } : {}), page: !this.turn.api && !this.turn.site && o.to.role === 'council' && !SURROGATES.has(o.to) && o.recall !== true })
+        ? programBody({ site: bridgeSite, catalog: cat, mode, step: o.step, seat: this.turn.site && !siteOwnToolsOn() ? { ...o.to, tools: [NONE_TOOL] } : o.to, ...(effort ? { effort } : {}), input: seatInput(wire, { recall: o.recall === true }), ...(files ? { files } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', ...(this.turn.api?.ask?.images ? { images: true } : {}), ...(noTools ? { none: true as const } : {}), page: pageAnswer, own: ownAnswer })
         : {
             site: bridgeSite,
             mode,
@@ -2794,7 +2797,7 @@ export class Run {
       const placing = (this.opts.placement ?? PLACEMENT) && o.step === 'respond' && o.recall !== true && fallsBack(o.to) && !SURROGATES.has(o.to) && !longStart && !o.to.asked?.node
       // §12.3 the web candidates share this one body: its tools and files must fit each (placementCandidates), and its input each one's limit.
       const placedReport: { programDefaults?: boolean } = {}
-      const placed = placing ? placementCandidates(o.to, this.bridgeCatalogs, { ...(this.turn.council.thinking ? { thinking: this.turn.council.thinking } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', files: (attached?.files ?? []).map((f) => ({ kind: f.kind, mime: f.mime, bytes: f.bytes })), ...(noTools ? { none: true as const } : {}), ...(this.opts.placementSurfaces ? { surfaces: this.opts.placementSurfaces } : {}), report: placedReport }) : undefined
+      const placed = placing ? placementCandidates(o.to, this.bridgeCatalogs, { ...(this.turn.council.thinking ? { thinking: this.turn.council.thinking } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', files: (attached?.files ?? []).map((f) => ({ kind: f.kind, mime: f.mime, bytes: f.bytes })), ...(noTools ? { none: true as const } : {}), ...(this.opts.placementSurfaces ? { surfaces: this.opts.placementSurfaces } : {}), own: ownAnswer && (!this.turn.site || siteOwnToolsOn()), report: placedReport }) : undefined
       const tooLongFor = (c: SubCandidate) => {
         const cc = this.bridgeCatalogs.get(c.site)
         const rr = resolveSeat({ root: `${c.site}@bridge`, route: c.route, model: c.model, ...(c.effort ? { effort: c.effort } : {}) }, cc)
@@ -2802,6 +2805,8 @@ export class Run {
       }
       const candidates = placed && !(o.to.asked?.candidates ?? []).some(tooLongFor) ? placed : undefined
       if (candidates) bridgeBody = { ...bridgeBody, group: this.tid, candidates }
+      // The one body goes to whichever program is placed: the first one's own level (§14.11) means nothing to another, so each candidate names its own (placementCandidates). A chosen level is never on a `subs` seat.
+      if (candidates) delete bridgeBody.permissions
       if (candidates && placedReport.programDefaults && !noTools) bridgeBody = { ...bridgeBody, tools: [] }
       // §15.28 B a keep: false run: each program request, whatever its seat, fallback or re-send, asks the computer to remove what the turn leaves there. A chat site's request is left as it is (§37 covers programs); the answer says its chat stays.
       const keepFalse = this.turn.api?.ask?.keep === false

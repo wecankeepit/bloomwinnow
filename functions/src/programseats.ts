@@ -169,10 +169,18 @@ export function programModelOf(catalog: SiteCatalog | undefined, mode: string, s
 export const asksConnectors = (step: EventStep, seat: Pick<Peer, 'tools'>, catalog: SiteCatalog | undefined, page: boolean): boolean =>
   page && step === 'respond' && !seat.tools && Array.isArray(catalog?.connectors) && catalog.connectors.some((c) => typeof c === 'string' && c.length > 0)
 
+export const OWN_LEVELS: Readonly<Record<string, string>> = { 'claude-code': 'auto', codex: 'workspace-write' }
+
+/** That level, where the program's catalog lists it; undefined: none is sent, the program's own. */
+export const ownLevelOf = (site: string, catalog: Pick<SiteCatalog, 'permissions'> | undefined): string | undefined => {
+  const level = Object.hasOwn(OWN_LEVELS, site) ? OWN_LEVELS[site] : undefined
+  return level !== undefined && catalog?.permissions?.includes(level) ? level : undefined
+}
+
 /**
  * §14.11 a program seat's request body: as a web seat's that has no acting (respond with its tools,
  * grade and synthesize with none; the effort resolved by §14.7f over the program's efforts; files
- * as §14.9), plus `permissions` on every step when the seat names one. The model as
+ * as §14.9), plus `permissions` on every step when the seat names one, else on its own answer alone as ownLevelOf says. The model as
  * programModelOf decides it. Never `modelLabel`, `chat`, `acting`, `answerQuestions`,
  * `grantProceed`, `long`, `links` or `acceptSiteSearch`. The implicit mode is not named (`mode` absent).
  */
@@ -192,10 +200,13 @@ export function programBody(o: {
   none?: true
   /** §14.11 "Connectors": a council seat's own call on a turn from our page. */
   page?: boolean
+  /** §14.11 "The level when none is named": a seat's own answer, wherever the question came from (run.ts, and the video and audio asks that send a file to a program). */
+  own?: boolean
 }): RequestBody {
   const implicit = (modeOf(o.catalog, o.mode) as { implicit?: unknown } | undefined)?.implicit === true
   const tools = programToolsFor(o.step, o.seat, o.catalog, o.grounding, { ...(o.images && o.files?.length ? { reads: o.site } : {}), ...(o.none ? { none: true as const } : {}) })
   const none = tools.length === 1 && tools[0] === NONE_TOOL
+  const level = o.seat.permissions ?? (o.own && o.step === 'respond' ? ownLevelOf(o.site, o.catalog) : undefined)
   const body: RequestBody = {
     site: o.site,
     ...(implicit ? {} : { mode: o.mode }),
@@ -206,7 +217,7 @@ export function programBody(o: {
     step: o.step,
     deadline_ms: null,
     ...(o.files?.length ? { [REQUEST_FILES]: o.files } : {}),
-    ...(o.seat.permissions !== undefined && !none ? { permissions: o.seat.permissions } : {}),
+    ...(level !== undefined && !none ? { permissions: level } : {}),
     ...(!none && asksConnectors(o.step, o.seat, o.catalog, o.page === true) ? { connectors: true as const } : {}),
   }
   // §15.18 a seat on the program's own default: the request as defaultRequest says (no model, effort or level).

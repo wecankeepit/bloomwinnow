@@ -34,7 +34,7 @@ import { siteOwnToolsOn } from './clientsites.js'
 import { SURFACE_OF, channelPlans, frontAskOf, simpleCouncil, simpleView, waitingOf, type FrontAsk, type NotCounted, type Waiting } from './simpleask.js'
 import { deleteHeld, deleteRun, keepDeps, type KeepDeps } from './keepdelete.js'
 import { keepMarkerPath } from './keepruns.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, GENERAL_ASK, MAKE, MAKE_SUB, PICTURE, SPEAK, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, VIDEO_FREE, GENERAL_ASK, MAKE, MAKE_SUB, PICTURE, SPEAK, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
 import { makeAskOf, isMakeBody } from './makeask.js'
 import { makeDeps, readMake, startMake, viewOf, type MakeDeps } from './makejob.js'
 import { NO_SUB_SPEECH, isSpeakBody, speakAskOf } from './speak.js'
@@ -48,10 +48,12 @@ import { randomBytes } from 'node:crypto'
 import { videoAskOf } from './video.js'
 import { applyPlans, applyScheme, audioGeneral, generalMeasure, generalOf, textGeneral, videoGeneral, type GeneralAsk, type GeneralWorld } from './generalask.js'
 import { audioAskOf, audioView } from './audio.js'
+import { freeVideoAskOf, freeVideoView, isFreeVideoBody, startFree } from './freevideo.js'
 import { measureAudioAsk, readAudio, startAudio } from './audiojob.js'
 import { readVideo, startVideo, videoDeps, videoView, type VideoDeps } from './videojob.js'
 import { claimRequestId, heldView, holdAsk, markInteractive, recordRequestId, releaseRequestId, requestPathOf } from './frontstore.js'
 import { HARNESS_DEFAULT } from './harnessdefault.js'
+import { spareFirstOn, spareScheme } from './spareorder.js'
 import { ownerPlansOf, schemeEverywhereOn, schemeFields, type OwnerPlans } from './ownerplans.js'
 import type { ModelEntry } from './catalog-types.js'
 import { FILL_PAID, fillSeats, type FillSeat } from './fill.js'
@@ -740,6 +742,8 @@ export interface ApiDeps {
   videoDeps?: (db: Firestore) => VideoDeps
   /** §15.20 VIDEO_SUB (tests pass their own): a video ask's `channel` may be a list, and `web` is taken. */
   videoSub?: boolean
+  /** §15.31 VIDEO_FREE (tests pass their own): a video ask may name channel free. */
+  videoFree?: boolean
   /** §15.21 ASK_AUDIO (tests pass their own): POST /v1/ask takes kind audio, and GET /v1/ask/audio/{id} reads its job. */
   audio?: boolean
   /** §15.22 GENERAL_ASK (tests pass their own): POST /v1/ask takes `need`. */
@@ -875,6 +879,8 @@ async function handle(req: { method: string; path: string; route: string; header
     if (front && (d.speak ?? SPEAK) && isSpeakBody(req.body)) return speakAsk(db, who, req, d, p)
     if (front && (d.picture ?? PICTURE) && isPictureBody(req.body)) return pictureAsk(db, who, req, d, p)
     if (front && (d.general ?? GENERAL_ASK) && req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.hasOwn(req.body, 'need')) return generalAsk(db, who, req, d, p, front)
+    // §15.31 a YouTube link on Google's free tier. While VIDEO_FREE is off, `free` is refused below as any unknown channel is.
+    if (front && (d.video ?? ASK_VIDEO) && (d.videoFree ?? VIDEO_FREE) && isFreeVideoBody(req.body)) return freeVideoAsk(db, who, req, d, p)
     // §15.20 kind video: a direct, paid Google call on the account's own key, as a job (not a council run).
     if (front && (d.video ?? ASK_VIDEO) && (req.body as { kind?: unknown } | null | undefined)?.kind === 'video') return videoAsk(db, who, req, d, p)
     if ((req.body as { kind?: unknown } | null | undefined)?.kind === 'audio') {
@@ -1143,10 +1149,20 @@ async function generalAsk(db: Firestore, who: ApiCaller, req: { body: unknown; q
  */
 export async function generalScheme(db: Firestore, d: { scheme?: (db: Firestore, uid: string) => Promise<ResolvedScheme> }, uid: string): Promise<ResolvedScheme> {
   try {
-    if (d.scheme) return await d.scheme(db, uid)
-    return resolveScheme(PAYMENTS_PROFILE ? await readProfile(db, uid) : undefined)
+    const s = d.scheme ? await d.scheme(db, uid) : resolveScheme(PAYMENTS_PROFILE ? await readProfile(db, uid) : undefined)
+    return spareFirstOn() ? await bySpare(db, uid, s) : s
   } catch {
     return { source: 'built-in', paidNamed: false, paid: [], notes: ['the onebrowser profile could not be read just now: the built-in order and caps are used'] }
+  }
+}
+
+/** SPARE_FIRST: the scheme's plans, the one with the most left first (spareorder.ts); the scheme as it is when the bridge can't be read. */
+async function bySpare(db: Firestore, uid: string, s: ResolvedScheme): Promise<ResolvedScheme> {
+  try {
+    const [cats, hb] = await Promise.all([readCatalogs(dbReader(db), uid), readHeartbeat(dbReader(db), uid)])
+    return spareScheme(s, cats.map((x) => asCatalog(x.data, x.id)).filter((x): x is SiteCatalog => !!x), hb, Date.now())
+  } catch {
+    return s
   }
 }
 
@@ -1219,6 +1235,18 @@ async function videoAsk(db: Firestore, who: ApiCaller, req: { body: unknown; que
   const hold = holdFor(wait, p, d)
   const view = hold && !got.again ? await readVideo(vd, who.uid, got.job.id, hold) : videoView(got.job.id, got.job.job)
   return { status: wait || view.finished === true ? 200 : 202, body: g ? { ...videoGeneral(view), ...(g.notes.length ? { notes: g.notes } : {}) } : op ? { ...view, ...schemeFields(op) } : view }
+}
+
+/** §15.31 POST /v1/ask with kind video on channel free: read, refused in words, or written as a job (one of the key's daily asks). */
+async function freeVideoAsk(db: Firestore, who: ApiCaller, req: { body: unknown; query: Record<string, unknown> }, d: ApiDeps, p: Progress): Promise<Answer> {
+  const ask = freeVideoAskOf(req.body, 'POST /v1/ask')
+  if ('refuse' in ask) throw new HttpsError('invalid-argument', ask.refuse)
+  const wait = waitSeconds((req.body as { wait?: unknown }).wait ?? req.query.wait, holdCap(p))
+  const vd = (d.videoDeps ?? videoDeps)(db)
+  const got = await startFree(vd, { uid: who.uid, id: who.id, label: who.label }, ask, (start) => d.keyRun(db, who.id, start))
+  const hold = holdFor(wait, p, d)
+  const view = hold ? await readVideo(vd, who.uid, got.id, hold) : freeVideoView(got.id, got.job)
+  return { status: wait || view.finished === true ? 200 : 202, body: view }
 }
 
 /** §15.21 POST /v1/ask with kind audio: read, refused in words, or written as a job (202; 200 when `wait` saw it finish). */

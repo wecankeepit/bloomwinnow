@@ -21,8 +21,8 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore'
 import { HttpsError } from 'firebase-functions/v2/https'
 import { defaultValue } from './keyring.js'
 import { PAYMENTS_PROFILE, keyMissing } from './payg.js'
-import { paidKeyForCall, paymentRecord, sealSecretOpt, sealSecretValue, spendCollection, spendRow, type PaidKey, type PaidKeyDeps, type PaymentRecord, type SpendRow } from './paidkey.js'
-import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR, VIDEO_SUB, VIDEO_YT, schemaCheck } from './frontdoor.js'
+import { paidKeyForCall, paymentRecord, sealSecretOpt, sealSecrets, sealSecretValue, spendCollection, spendRow, type PaidKey, type PaidKeyDeps, type PaymentRecord, type SpendRow } from './paidkey.js'
+import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR, VIDEO_FREE, VIDEO_SUB, VIDEO_YT, schemaCheck } from './frontdoor.js'
 import { monthOf } from './paidcalls.js'
 import { paidSelfOn } from './paidself.js'
 import { asCatalog, isProgram, laneOfSeat, withModes } from './programseats.js'
@@ -31,6 +31,8 @@ import { TERMINAL, bridgeProblem, closeRequest, enqueue, requestsOf, type SiteCa
 import { dbReader, readCatalog, readCatalogs } from './bridgemerge.js'
 import { DOWNLOAD_PENDING_MS, DOWNLOAD_WORKING_MS, YT_LANE, downloadLate, downloadOutcome, ytBody, ytObject, ytRequestId, type DownloadFailure, type YtDeps } from './videoyt.js'
 import { clearOutbox } from './bridgefiles.js'
+import { firestoreFreeShare, freeVideoView, stepFree, type FreeVideoJob, type FreeVideoShare } from './freevideo.js'
+import { GOOGLE_AI_STUDIO_KEY } from './sources.js'
 import { audioView, ffmpegDuration, type AudioJob } from './audio.js'
 import { CutRefused, REPAIR_QUOTE_MAX, defaultCutter, ffmpegBin, repairBody, repairRequestId, replyShapeOf, stageVideo, webBody, heardOf, webOutcome, webPlan, webRefOf, webRequestId, windowLine, withAsked, type VideoWebDeps, type WebAnswer } from './videoweb.js'
 import { FramesRefused, defaultSheeter, framesFpsOf, framesPlan, framesPrompt, repairQuestion, sheetPath, type AskRead, type FramesChannel, type FramesDeps, type FramesInfo, type FramesStep, type Sheet } from './videoframes.js'
@@ -376,6 +378,9 @@ export interface VideoDeps {
   sub?: boolean
   /** §15.20 2b VIDEO_YT as this run reads it (tests pass their own). */
   yt?: boolean
+  /** §15.31 the free way's key and daily share, and VIDEO_FREE as this run reads it (tests pass their own). */
+  free?: FreeVideoShare
+  freeOn?: boolean
   /** §15.21 the audio ask's part reader: the length of the audio at a link, in seconds, or undefined (ffmpeg in production; a test passes its own). */
   audio?: { duration(url: string): Promise<number | undefined> }
   /** §15.21 ASK_AUDIO (and the front door) as this run reads it (tests pass their own). */
@@ -493,6 +498,8 @@ export function videoDeps(db: Firestore, o: Partial<VideoDeps> = {}): VideoDeps 
   return {
     store: firestoreVideoStore(db),
     web: firestoreWeb(db),
+    free: firestoreFreeShare(db),
+    freeOn: VIDEO_FREE,
     audio: { duration: async (url) => ((bin) => (bin ? ffmpegDuration({ bin })(url) : undefined))(await ffmpegBin()) },
     google: (url, init) => fetch(url, init as RequestInit),
     source: (url, init) => fetch(url, init),
@@ -924,6 +931,8 @@ export async function stepVideo(d: VideoDeps, id: string, o: { budgetMs?: number
   const started = d.now()
   let j = await d.store.lease(id, by, started)
   if (!j) return { status: 'skipped', open: false }
+  // §15.31 a free YouTube job likewise: freevideo.ts's steps.
+  if ((j as unknown as { kind?: string }).kind === 'freevideo') return stepFree(d, id, j, o)
   // §15.21 an audio job is a `videoAsks` document of its own kind: the lease, the trigger and this pass are shared, the steps are audiojob.ts's.
   if ((j as unknown as { kind?: string }).kind === 'audio') return (await import('./audiojob.js')).stepAudio(d, id, j, by, o, started)
   try {
@@ -1846,6 +1855,7 @@ const ratioOf = (j: VideoJob): { ratio?: number } =>
 
 /** The job as its caller reads it (also the 202 of the POST and MCP's result). */
 export function videoView(id: string, j: VideoJob): Record<string, unknown> {
+  if ((j as unknown as { kind?: string }).kind === 'freevideo') return freeVideoView(id, j as unknown as FreeVideoJob)
   if ((j as unknown as { kind?: string }).kind === 'audio') return audioView(id, j as unknown as AudioJob)
   return {
     kind: 'video',
@@ -1960,7 +1970,7 @@ export async function readVideo(d: VideoDeps, uid: string, id: string, holdSecon
  * secret is declared only while PAYMENTS_PROFILE is on (sealSecretOpt is {} while off).
  */
 export const runVideoAsk = onDocumentCreated(
-  { document: 'videoAsks/{id}', region: 'us-central1', timeoutSeconds: 540, memory: '1GiB', retry: false, ...sealSecretOpt() },
+  { document: 'videoAsks/{id}', region: 'us-central1', timeoutSeconds: 540, memory: '1GiB', retry: false, secrets: [...sealSecrets(), GOOGLE_AI_STUDIO_KEY] },
   async (event) => {
     // Only POST /v1/ask writes a job, and only while the switch is on; the trigger checks it too, so a job written any other way sends nothing.
     // §15.21 an audio job is started here too (its own switch is read in its step).

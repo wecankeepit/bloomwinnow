@@ -8,7 +8,7 @@ import { CATEGORY_LABEL, categoryOf } from '../council/media'
 import type { OpenPicker } from '../council/useCouncil'
 import { HarnessPicker, ModelPicker, ToolsPicker, type PickerDeps } from './Pickers'
 import { needsSurrogate } from '../council/surrogate'
-import { noMachineLine, planNote, driverDownLine, takesNote, ACTING_HOW, answerActing, ownerAnswersHow, BRIDGE_TIME, GRADES_ORDINARY, NO_PICTURES, SEARCH_ALWAYS_ON, pictureChat, catalogOf, chooseStopText, effortLabel, isBridgeRoot, isLadder, seatEfforts, seatThinking, isOrdinary, limitsOf, makesText, limitsText, modeOf, modeRefusal, siteOf, toolChoices, toolShown, toolsText, PROGRAM_DEFAULT_PERMISSIONS, allowanceLine, isProgramRoot, programTimeText, seatPermissions, surfaceDownLine } from '../council/bridge'
+import { noMachineLine, planNote, driverDownLine, takesNote, ACTING_HOW, answerActing, ownerAnswersHow, BRIDGE_TIME, GRADES_ORDINARY, NO_PICTURES, SEARCH_ALWAYS_ON, pictureChat, catalogOf, chooseStopText, effortLabel, isBridgeRoot, isLadder, seatEfforts, seatThinking, isOrdinary, limitsOf, makesText, limitsText, modeOf, modeRefusal, siteOf, toolChoices, toolShown, toolsText, defaultPermissionsLabel, allowanceLine, isProgramRoot, programTimeText, seatPermissions, surfaceDownLine } from '../council/bridge'
 
 interface Props {
   peer: Peer
@@ -64,7 +64,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
   const program = isProgramRoot(peer.root)
   const permissions = program ? seatPermissions(peer.root) : []
   const bridgeDetails = program
-    ? [noMachineLine(siteOf(peer.root)) ?? surfaceDownLine(siteOf(peer.root)) ?? '', allowanceLine(siteOf(peer.root)) ?? planNote(siteOf(peer.root)) ?? '', modeRefusal(mode) ?? '', `a program seat: ${programTimeText(siteOf(peer.root))}; ${textOnly ? 'text only' : 'text, and the files it writes'}`, peer.permissions ? `permissions: ${peer.permissions}` : `permissions: ${PROGRAM_DEFAULT_PERMISSIONS}`, takesNote(peer) ? `files: ${takesNote(peer)}` : '', limitsText(limitsOf(catalogOf(siteOf(peer.root)), mode)) ?? ''].filter(Boolean).join('; ')
+    ? [noMachineLine(siteOf(peer.root)) ?? surfaceDownLine(siteOf(peer.root)) ?? '', allowanceLine(siteOf(peer.root)) ?? planNote(siteOf(peer.root)) ?? '', modeRefusal(mode) ?? '', `a program seat: ${programTimeText(siteOf(peer.root))}; ${textOnly ? 'text only' : 'text, and the files it writes'}`, peer.permissions ? `permissions: ${peer.permissions}` : `permissions: ${defaultPermissionsLabel(peer.root)}`, takesNote(peer) ? `files: ${takesNote(peer)}` : '', limitsText(limitsOf(catalogOf(siteOf(peer.root)), mode)) ?? ''].filter(Boolean).join('; ')
     : bridge
     ? [noMachineLine(siteOf(peer.root)) ?? driverDownLine() ?? '', modeRefusal(mode) ?? '', `a bridge seat: ${BRIDGE_TIME}; ${textOnly ? 'text only' : 'text, and the files its tools make'}`, isOrdinary(mode) ? GRADES_ORDINARY : '', pictureChat(peer) === 'none' ? NO_PICTURES : '', acting ? acting.text : '', takesNote(peer) ? `files: ${takesNote(peer)}` : '', mode?.searchAlwaysOn ? SEARCH_ALWAYS_ON : '', limitsText(limitsOf(catalogOf(siteOf(peer.root)), mode)) ?? ''].filter(Boolean).join('; ')
     : ''
@@ -131,8 +131,8 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
         </span>
       )}
       {program && peer.role === 'council' && permissions.length > 0 && (
-        // §14.11b the program's own permission levels, least to most; the default sends no field.
-        <label className="flex items-center gap-0.5 font-mono text-[10px] text-muted-foreground" title="what the program may do on this seat's turns, at its own levels (least to most); its default unless chosen">
+        // §14.11b the program's own permission levels, least to most; first what it runs at when none is chosen.
+        <label className="flex items-center gap-0.5 font-mono text-[10px] text-muted-foreground" title="what the program may do on this seat's turns, at its own levels (least to most); the default unless chosen">
           <span>Permissions</span>
           <select
             aria-label="Permissions"
@@ -140,7 +140,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
             onChange={(e) => deps.setPermissions?.(peer.id, e.target.value || undefined)}
             className={`rounded border bg-transparent px-0.5 py-px text-[10px] ${peer.permissions ? 'border-foreground/30 text-muted-foreground' : 'border-border'}`}
           >
-            <option value="">{PROGRAM_DEFAULT_PERMISSIONS}</option>
+            <option value="">{defaultPermissionsLabel(peer.root)}</option>
             {permissions.map((v) => (
               <option key={v} value={v}>
                 {v}

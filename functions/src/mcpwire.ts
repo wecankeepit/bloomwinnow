@@ -7,6 +7,7 @@
 import { MAX_WAIT_S, REQUEST_DEADLINE_MS } from './apiview.js'
 import { PAYMENTS_PROFILE } from './payg.js'
 import { schemeEverywhereOn } from './ownerplans.js'
+import { spareFirstOn } from './spareorder.js'
 import { DEFAULT_SUBS, SURFACES, type Surface } from './subfallback.js'
 import { PRIORITY_LINE, SUBS, WEB_SUBS, priorityOk, type Sub } from './subseats.js'
 import { CHANNELS, DEFAULT_CHANNEL, DEFAULT_PANEL, frontAskOf, seatLines, simpleView, type FrontAsk } from './simpleask.js'
@@ -84,7 +85,7 @@ const ORDER = DEFAULT_SUBS.join(', ')
  * The order `subs: "default"` and a left-out `subs` mean, as a tool description says it. While SCHEME_EVERYWHERE is on it is the order saved on
  * onebrowser's payments page (a description cannot read the profile at list time, so the built-in one is named as what stands without it); off, as before.
  */
-const ownerOrder = (): string => (schemeEverywhereOn() ? `the order saved on onebrowser's payments page (built-in: ${ORDER})` : `the owner's order ${ORDER}`)
+const ownerOrder = (): string => (spareFirstOn() ? `the plans on onebrowser's payments page, the one with the most left first (built-in: ${ORDER})` : schemeEverywhereOn() ? `the order saved on onebrowser's payments page (built-in: ${ORDER})` : `the owner's order ${ORDER}`)
 const WEB_ORDER: readonly Sub[] = DEFAULT_SUBS.filter((s) => WEB_SUBS.includes(s))
 const firstWeb = (): Sub => WEB_ORDER[0]!
 

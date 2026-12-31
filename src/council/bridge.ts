@@ -209,8 +209,16 @@ export const seatPermissions = (rootId: string | undefined): string[] => (isProg
 export const parallelOf = (cat: Pick<BridgeCatalog, 'parallel'> | undefined): number | undefined =>
   typeof cat?.parallel === 'number' && Number.isFinite(cat.parallel) && cat.parallel >= 1 ? Math.floor(cat.parallel) : undefined
 
-/** The full view's word for a program seat's permissions when none is chosen (no field sent). */
+/** The full view's word for a program seat's permissions when none is chosen and none is sent. */
 export const PROGRAM_DEFAULT_PERMISSIONS = "the program's default"
+/** §14.11 the level the server sends for a seat of our page that names none, where the catalog lists it (functions/src/programseats.ts `OWN_LEVELS`, pinned). */
+export const OWN_LEVELS: Readonly<Record<string, string>> = { 'claude-code': 'auto', codex: 'workspace-write' }
+/** The first choice of the Permissions select: what the seat's answer runs at when nothing is chosen. */
+export const defaultPermissionsLabel = (rootId: string | undefined): string => {
+  const site = siteOf(rootId)
+  const level = site && Object.hasOwn(OWN_LEVELS, site) ? OWN_LEVELS[site] : undefined
+  return level && seatPermissions(rootId).includes(level) ? `default: ${level}` : PROGRAM_DEFAULT_PERMISSIONS
+}
 /** Said on a program seat in place of BRIDGE_TIME: it runs as its own program, not in the one browser. */
 export const programTimeText = (site: string | undefined) => {
   const n = parallelOf(catalogOf(site))
@@ -1232,7 +1240,7 @@ export function reconcileBridgeSeat<P extends { root?: string; route?: string; m
     const { tools: _t, permissions: _p, ...rest } = p
     return rest as P
   }
-  // §14.11b `permissions` only on a program seat, and only a level its catalog lists (absent: the program's default).
+  // §14.11b `permissions` only on a program seat, and only a level its catalog lists (absent: defaultPermissionsLabel).
   if (p.permissions !== undefined && (!isProgramRoot(p.root) || (!!catalogOf(siteOf(p.root)) && !seatPermissions(p.root).includes(p.permissions)))) {
     const { permissions: _p, ...rest } = p
     return reconcileBridgeSeat(rest as P)

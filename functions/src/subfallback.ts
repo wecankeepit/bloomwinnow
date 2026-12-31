@@ -4,7 +4,7 @@ import { SUBS, PRIORITY_LINE, chatModeOf, defaultModeOf, insteadLevel, priorityO
 import { DEFAULT_INSTEAD_PRIORITY, DEFAULT_SURFACES, HARNESS_DEFAULT } from './harnessdefault.js'
 import { ALLOWANCE_KIND, ELSEWHERE_KIND, NODE_LOST, NOT_SERVED_KIND, actingStepsOf, apiActingProblem, callNamed, chatFor, effortFor, gradeProblem, laterTurnProblem, modeOf, resolveSeat, seatToolsProblem, surfaceName, toolsFor, type SiteCatalog } from './bridgeseats.js'
 import { takesAllFiles, type FileFacts } from './askimages.js'
-import { isProgram, noToolsSurface, programDefaultTools, programModelOf, programSeatProblem, programToolsFor } from './programseats.js'
+import { NONE_TOOL, isProgram, noToolsSurface, ownLevelOf, programDefaultTools, programModelOf, programSeatProblem, programToolsFor } from './programseats.js'
 import { vendorOf } from './frontdoor.js'
 import { BACKUP_SITES, backupPick } from './backuppick.js'
 import type { CouncilSnapshot, Peer, SubAttempt, SubCandidate } from './run-types.js'
@@ -309,6 +309,8 @@ export interface PlacedCandidate {
   /** The catalog model's `id` on a program surface (a web site: its label), or `default` (the harness's own). */
   model: string
   effort?: string
+  /** §14.11 "The level when none is named", on a program: this candidate's own, since one program's level means nothing to another (§12.3). */
+  permissions?: string
 }
 
 function webBodyKey(at: Peer, cat: SiteCatalog, o: { grounding: boolean }): string {
@@ -323,7 +325,7 @@ function webBodyKey(at: Peer, cat: SiteCatalog, o: { grounding: boolean }): stri
   })
 }
 
-export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, SiteCatalog>, o: { thinking?: CouncilSnapshot['thinking']; surfaces?: ReadonlySet<'program' | 'web'>; grounding?: boolean; files?: FileFacts[]; /** §15.28 A the ask names `tools: "none"`: placed only when every candidate is a program that truly runs with no tools, and the body's tools are `none`. */ none?: true; report?: { programDefaults?: boolean } } = {}): PlacedCandidate[] | undefined {
+export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, SiteCatalog>, o: { thinking?: CouncilSnapshot['thinking']; surfaces?: ReadonlySet<'program' | 'web'>; grounding?: boolean; files?: FileFacts[]; /** §15.28 A the ask names `tools: "none"`: placed only when every candidate is a program that truly runs with no tools, and the body's tools are `none`. */ none?: true; /** §14.11 the seat's own answer: a program candidate names its level (ownLevelOf). */ own?: boolean; report?: { programDefaults?: boolean } } = {}): PlacedCandidate[] | undefined {
   const all = seat.asked?.candidates ?? []
   const on = o.surfaces ?? PLACEMENT_SURFACES
   if (!all.length || all.some((c) => !on.has(c.surface))) return undefined
@@ -339,8 +341,10 @@ export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, Si
     const at: Peer = { ...seat, root: `${c.site}@bridge`, route: c.route, model: c.model, ...(c.effort ? { effort: c.effort } : {}) }
     if (!c.effort) delete at.effort
     if (o.files?.length && !takesAllFiles(cat, at, o.files)) return undefined
+    let level: string | undefined
     if (isProgram(cat)) {
       const tools = programToolsFor('respond', at, cat, o.grounding === true, { ...(o.files?.length ? { reads: c.site } : {}), ...(o.none ? { none: true as const } : {}) })
+      if (o.own && !(tools.length === 1 && tools[0] === NONE_TOOL)) level = ownLevelOf(c.site, cat)
       const own = programDefaultTools(cat, c.route)
       const k = JSON.stringify([...tools].sort())
       // A seat that names no tools sends `[]`, the program's own whole set (programToolsFor), whether or not the program publishes `default: true` tools (antigravity: none).
@@ -355,14 +359,14 @@ export function placementCandidates(seat: Peer, catalogs: ReadonlyMap<string, Si
       key = k
     }
     if (c.model === HARNESS_DEFAULT) {
-      out.push({ site: c.site, sub: c.sub, model: HARNESS_DEFAULT })
+      out.push({ site: c.site, sub: c.sub, model: HARNESS_DEFAULT, ...(level ? { permissions: level } : {}) })
       continue
     }
     const r = resolveSeat(at, cat)
     const ef = effortFor(at, cat, { ...(o.thinking ? { thinking: o.thinking } : {}), asFound: EFFORT_AS_FOUND })
     const model = isProgram(cat) ? programModelOf(cat, c.route, c.model).model : r.ok ? r.label : undefined
     if (!model) return undefined
-    out.push({ site: c.site, sub: c.sub, model, ...(ef.ok && ef.effort ? { effort: ef.effort } : {}) })
+    out.push({ site: c.site, sub: c.sub, model, ...(ef.ok && ef.effort ? { effort: ef.effort } : {}), ...(level ? { permissions: level } : {}) })
   }
   if (programTools !== undefined) {
     if (!programDefaults && programTools === 'differs') return undefined

@@ -449,7 +449,7 @@ export function webBody(ask: Pick<VideoAsk, 'prompt' | 'outputSchema' | 'video'>
   const said = `${alone}${windowLine(ask.video, realStartS) ?? ''}${soundLine(ask.video, seat, realStartS)}${ask.prompt}`
   const content = ask.outputSchema ? schemaPrompt(said, ask.outputSchema) : said
   // A program's request is a program's (programBody: its tools open the file, no `chat`); a site's is the web seat's.
-  if (seat.program) return programBody({ site: seat.site, catalog: cat, mode: seat.mode, step: 'respond', seat: { route: seat.mode, tools: undefined, model: seat.model, permissions: undefined }, ...(seat.effort ? { effort: seat.effort } : {}), input: [{ role: 'user', content }], files: [file], grounding: false, images: true })
+  if (seat.program) return programBody({ site: seat.site, catalog: cat, mode: seat.mode, step: 'respond', seat: { route: seat.mode, tools: undefined, model: seat.model, permissions: undefined }, ...(seat.effort ? { effort: seat.effort } : {}), input: [{ role: 'user', content }], files: [file], grounding: false, images: true, own: true })
   const chat = chatFor('respond', cat, seat.mode, { root: `${seat.site}@bridge`, tools: [] })
   return { site: seat.site, mode: seat.mode, tools: [], ...(chat ? { chat } : {}), input: [{ role: 'user', content }], step: 'respond', deadline_ms: null, ...siteSearchOf(cat, seat.mode), [REQUEST_FILES]: [file] }
 }

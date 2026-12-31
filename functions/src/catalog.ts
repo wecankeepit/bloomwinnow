@@ -16,10 +16,10 @@ import { defineSecret } from 'firebase-functions/params'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
 import { aaMatch, attachSources, markEntryModels, type HostList } from './catalog-sources.js'
 import { agentModelsOf, couplingOf } from './coupling.js'
-import { aggregateLive, councilModels, mergeLive, type LiveEvent, type LiveStats, type TurnCouncils } from './live.js'
+import { aggregateLive, councilModels, mergeLive, type LiveEvent, type ModelLive, type TurnCouncils } from './live.js'
 import { fetchAAMedia, fetchFalModels, matchMedia, orPrice, orWireOf, type FalModel, type MediaEntry } from './media-catalog.js'
 import { ENTRY_MODELS, FREE_IDS, HOSTS, LAST_SCORES, SOURCE_SECRETS, hostKeys, listModels, newGoogleModels, type HostKeys } from './sources.js'
-import { byWorth, freeAnywhere } from './pick.js'
+import { freeAnywhere, freeInOrder } from './pick.js'
 
 const AA_API_KEY = defineSecret('AA_API_KEY')
 const OPENROUTER_KEY = defineSecret('OPENROUTER_KEY')
@@ -228,52 +228,90 @@ type Probe = { status: 'ok'; tps: number } | { status: 'dead' } | { status: 'lim
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** Cloud Scheduler stops waiting for the job after 180 s and marks it failed (firebase-functions has no option for
+ *  that wait), so checking the models ends this long after the job's start. What is left needs a few seconds. */
+export const CHECK_MODELS_UNTIL_MS = 145_000
+/** The longest one test question may take. */
+const PROBE_MS = 40_000
+
 /**
  * One short completion. Alive means the model produced completion tokens (reasoning
- * models may spend them all before answering, which still counts). Upstream rate limits
- * and server errors are retried, then reported as "limited" rather than dead.
+ * models may spend them all before answering, which still counts). Upstream rate limits,
+ * server errors and no answer in time are "limited" rather than dead. `ms`: at most this long.
  */
-async function probe(key: string, id: string): Promise<Probe> {
-  let limited = false
-  for (const wait of [0, 3000, 8000]) {
-    if (wait) await sleep(wait)
-    const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), 40_000)
-    const t0 = Date.now()
-    try {
-      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        signal: ctl.signal,
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: id,
-          max_tokens: 64,
-          messages: [{ role: 'user', content: 'Count from one to twenty as words, separated by commas.' }],
-        }),
-      })
-      const body = (await r.json().catch(() => ({}))) as {
-        error?: { code?: number }
-        choices?: { message?: { content?: string } }[]
-        usage?: { completion_tokens?: number }
-      }
-      const code = r.status !== 200 ? r.status : body.error?.code ?? 200
-      if (code === 429 || code >= 500) {
-        limited = true
-        continue
-      }
-      if (code !== 200) return { status: 'dead' }
-      const tokens = body.usage?.completion_tokens ?? 0
-      const text = body.choices?.[0]?.message?.content ?? ''
-      if (!tokens && !text.trim()) return { status: 'dead' }
-      const secs = (Date.now() - t0) / 1000
-      return { status: 'ok', tps: tokens > 0 && secs > 0 ? Math.round((tokens / secs) * 10) / 10 : 0 }
-    } catch {
-      limited = true
-    } finally {
-      clearTimeout(timer)
+async function probe(key: string, id: string, ms: number): Promise<Probe> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), ms)
+  const t0 = Date.now()
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: id,
+        max_tokens: 64,
+        messages: [{ role: 'user', content: 'Count from one to twenty as words, separated by commas.' }],
+      }),
+    })
+    const body = (await r.json().catch((e) => {
+      if (ctl.signal.aborted && ms < PROBE_MS) throw e // cut off early by the job's own limit: says nothing about the model
+      return {}
+    })) as {
+      error?: { code?: number }
+      choices?: { message?: { content?: string } }[]
+      usage?: { completion_tokens?: number }
     }
+    const code = r.status !== 200 ? r.status : body.error?.code ?? 200
+    if (code === 429 || code >= 500) return { status: 'limited' }
+    if (code !== 200) return { status: 'dead' }
+    const tokens = body.usage?.completion_tokens ?? 0
+    const text = body.choices?.[0]?.message?.content ?? ''
+    if (!tokens && !text.trim()) return { status: 'dead' }
+    const secs = (Date.now() - t0) / 1000
+    return { status: 'ok', tps: tokens > 0 && secs > 0 ? Math.round((tokens / secs) * 10) / 10 : 0 }
+  } catch {
+    return { status: 'limited' }
+  } finally {
+    clearTimeout(timer)
   }
-  return limited ? { status: 'limited' } : { status: 'dead' }
+}
+
+/**
+ * Checks the models, two at a time, until `until`, and writes each verdict on its entry. The longest unchecked go
+ * first, and every model gets one try before a "limited" one gets its second and third. A model still limited, or
+ * not reached in time, keeps its last verdict.
+ */
+export async function checkModels(
+  todo: ModelEntry[],
+  until: number,
+  once: (id: string, ms: number) => Promise<Probe>,
+  clock: { now: () => number; sleep: (ms: number) => Promise<unknown> } = { now: Date.now, sleep },
+): Promise<{ checked: number; limited: number; notReached: number }> {
+  const at = new Date(clock.now()).toISOString()
+  let left = [...todo].sort((a, b) => (a.validatedAt ?? '').localeCompare(b.validatedAt ?? ''))
+  const tried = new Set<string>()
+  let checked = 0
+  for (const wait of [0, 3000, 8000]) {
+    if (!left.length || clock.now() + wait >= until) break
+    if (wait) await clock.sleep(wait)
+    const again: ModelEntry[] = []
+    await mapLimit(left, 2, async (m) => {
+      const ms = Math.min(PROBE_MS, until - clock.now())
+      if (ms <= 0) return void again.push(m)
+      tried.add(m.id)
+      const p = await once(m.id, ms)
+      if (p.status === 'limited') return void again.push(m)
+      checked++
+      m.alive = p.status === 'ok'
+      m.validatedAt = at
+      if (p.status === 'ok' && p.tps) m.measuredSpeed = p.tps
+      else delete m.measuredSpeed
+    })
+    left = again
+  }
+  const notReached = left.filter((m) => !tried.has(m.id)).length
+  return { checked, limited: left.length - notReached, notReached }
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
@@ -323,7 +361,7 @@ export function keepScores(models: Iterable<ModelEntry>, previous: ReadonlyMap<s
 
 /** The list with its free models in the order of what they are worth to a visitor (pick.ts `worth`), in the places that free models had. Every site that asks for a free answer follows this order. */
 export function freeByWorth(models: readonly ModelEntry[]): ModelEntry[] {
-  const free = models.filter(freeAnywhere).sort(byWorth)
+  const free = freeInOrder(models.filter(freeAnywhere))
   return models.map((m) => (freeAnywhere(m) ? free.shift()! : m))
 }
 
@@ -342,6 +380,7 @@ export function rowAmong(rows: AAModel[], sameMaker: (m: AAModel) => boolean, is
  * system/harnesses); they are coupled 'agent'.
  */
 export async function buildCatalog(aaKey: string, orKey: string | undefined, previous: ModelEntry[], keys: HostKeys = {}, agents: ReadonlySet<string> = new Set()) {
+  const started = Date.now()
   const [aa, or, bench, hostLists, orGen, aaMedia, fal] = await Promise.all([
     fetchAA(aaKey),
     fetchOR(),
@@ -596,21 +635,8 @@ export async function buildCatalog(aaKey: string, orKey: string | undefined, pre
     // Host-only entries are not OpenRouter ids: not probed there.
     const plain = (m: ModelEntry) => !m.out && !m.variant && !m.router && !attached.hostOnly.has(m.id)
     const todo = [...models.values()].filter((m) => plain(m) && (m.free ? true : m.iq != null && !m.validatedAt))
-    const now = new Date().toISOString()
-    let limited = 0
-    await mapLimit(todo, 2, async (m) => {
-      const p = await probe(orKey, m.id)
-      if (p.status === 'limited') {
-        // Rate-limited upstream today: keep yesterday's verdict rather than calling it dead.
-        limited++
-        return
-      }
-      m.alive = p.status === 'ok'
-      m.validatedAt = now
-      if (p.status === 'ok' && p.tps) m.measuredSpeed = p.tps
-      else delete m.measuredSpeed
-    })
-    console.log(`probed ${todo.length}, rate-limited ${limited}`)
+    const seen = await checkModels(todo, started + CHECK_MODELS_UNTIL_MS, (id, ms) => probe(orKey, id, ms))
+    console.log(`probed ${todo.length}: ${seen.checked} checked, ${seen.limited} rate-limited, ${seen.notReached} not reached in time`)
   }
 
   const list = [...models.values()].sort((a, b) => (b.iq ?? -1) - (a.iq ?? -1) || (b.usage ?? 0) - (a.usage ?? 0))
@@ -664,14 +690,14 @@ const LIVE_MAX_EVENTS = 2_000
  * only small fields: an event's request and response can be hundreds of KB.
  * Needs the COLLECTION_GROUP field override on events.sentAt (firestore.indexes.json).
  */
-export async function liveEvidence(db: Firestore): Promise<Map<string, LiveStats>> {
+export async function liveEvidence(db: Firestore): Promise<Map<string, ModelLive>> {
   const since = Timestamp.fromMillis(Date.now() - LIVE_DAYS * 86_400_000)
   const snap = await db
     .collectionGroup('events')
     .where('sentAt', '>=', since)
     .orderBy('sentAt', 'desc')
     .limit(LIVE_MAX_EVENTS)
-    .select('step', 'status', 'to.model', 'to.host', 'error', 'sentAt', 'parsed.gate')
+    .select('step', 'status', 'to.model', 'to.host', 'error', 'sentAt', 'receivedAt', 'parsed.gate')
     .get()
 
   const events: LiveEvent[] = []
@@ -687,6 +713,8 @@ export async function liveEvidence(db: Firestore): Promise<Map<string, LiveStats
       status: String(d.get('status') ?? ''),
       sentAtMs: sentAt?.toMillis?.() ?? 0,
     }
+    const receivedAt = (d.get('receivedAt') as Timestamp | undefined)?.toMillis?.()
+    if (receivedAt) e.receivedAtMs = receivedAt
     const model = d.get('to.model')
     if (typeof model === 'string') e.model = model
     const host = d.get('to.host')

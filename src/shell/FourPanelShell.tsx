@@ -22,6 +22,11 @@ const METRICS = {
   mobile: { tab: 34, gap: 8, inset: 10, icon: 18, strip: 16 },
 }
 
+/** A phone's page with little height (317 by 424 with a box at its foot): the buttons sit closer to the corners and main's bar has two low rows beside them. */
+const SHORT = 480
+/** From this width a page in main has room beside the round buttons (Tailwind's @3xl). */
+const WIDE = 768
+
 const Z = { L: 14, T: 13, R: 12, B: 11 } as const
 
 /** Hairline on each panel's inner edge, toward main. */
@@ -38,7 +43,8 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
   const rootRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<Viewport>({ width: 0, height: 0 })
   const isMobile = useIsMobile()
-  const m = isMobile ? METRICS.mobile : METRICS.desktop
+  const short = isMobile && viewport.height > 0 && viewport.height < SHORT
+  const m = isMobile ? { ...METRICS.mobile, ...(short ? { inset: 5 } : {}) } : METRICS.desktop
   const { sizes, setSize, toggle, open, closeAll, settle } = useShellLayout(viewport)
   const [tlWidth, setTlWidth] = useState(0)
   const [brWidth, setBrWidth] = useState(0)
@@ -158,6 +164,24 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
     gap: m.gap,
   }
 
+  const strip = short && mainRect.width < WIDE
+  /** What the round buttons cover of main's corners, for a page that keeps its rows clear of them. */
+  const clear = {
+    '--shell-tl': `${tlWidth + m.inset + m.gap}px`,
+    '--shell-br': `${brWidth + m.inset + m.gap}px`,
+    '--shell-foot': `${m.tab + m.inset + (short ? 3 : 6)}px`,
+    // The bar at main's top: its rows, and what hangs under it. On a short screen both rows stand beside the buttons,
+    // and what is announced goes into the strip at the foot instead of over the text.
+    '--shell-top': short ? '1px' : `${m.inset}px`,
+    '--shell-row': short ? '24px' : `${m.tab}px`,
+    '--shell-prompt': short ? '24px' : '32px',
+    '--shell-dots': short ? '20px' : '40px',
+    '--shell-dots-l': short ? `${tlWidth + m.inset + m.gap}px` : '12px',
+    '--shell-air': strip ? '8px' : '44px',
+    '--shell-say': strip ? `${mainRect.height - m.tab - m.inset - 3}px` : '100%',
+    '--shell-say-r': strip ? `${brWidth + m.inset + m.gap}px` : '12px',
+  } as React.CSSProperties
+
   const Icon = (side: Side) => {
     const open = sizes[side] > 0
     const props = { size: m.icon, strokeWidth: 2 }
@@ -211,9 +235,9 @@ export function FourPanelShell({ left, top, right, bottom, main, topLeftExtra, b
   )
 
   return (
-    <div ref={rootRef} className="fixed inset-x-0 top-0 overflow-hidden select-none bg-background text-foreground" style={{ bottom: 'var(--wikiware-room, 0px)' }}>
+    <div ref={rootRef} className="fixed inset-x-0 top-0 overflow-clip select-none bg-background text-foreground" style={{ bottom: 'var(--wikiware-room, 0px)' }}>
       {/* main; the box at the foot of the page puts its answers at the end of it (src/wikiwareBox.ts) */}
-      <div id="results" role="main" className="absolute overflow-auto" style={{ ...mainRect, zIndex: 0 }}>
+      <div id="results" role="main" className="absolute overflow-auto" style={{ ...mainRect, ...clear, zIndex: 0 }}>
         {W > 0 && main(mainInfo)}
       </div>
 

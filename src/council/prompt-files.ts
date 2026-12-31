@@ -384,12 +384,6 @@ export function writerPassedOver(turn: Pick<Turn, 'substitutions' | 'synthesis'>
 export const passedOverText = (rank1: string, writer: string, detail?: string) =>
   `${rank1} ranked first but cannot see every answer${detail ? ` (${detail})` : ''}, so ${writer} wrote`
 
-/**
- * §13.9 exactly one sighted seat: its answer had no judge (its own grade never counts, the
- * others stepped aside), so it is ranked without grades after the graded seats. Per such seat,
- * "not judged: no other seat could see attachment 1 (image)": the files its answer carried and
- * no other ranked seat's did. Only on a turn where graders stepped aside for the prompt.
- */
 export function notJudged(turn: Pick<Turn, 'attachments' | 'skipped' | 'ranking'> & { id?: string }, events: Ev[]): Map<string, string> {
   const out = new Map<string, string>()
   const ranking = turn.ranking ?? []

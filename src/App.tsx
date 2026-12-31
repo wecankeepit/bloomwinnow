@@ -16,6 +16,7 @@ import { usePerplexityConnect } from './hooks/usePerplexityConnect'
 import { useSecrets } from './hooks/useSecrets'
 import { useBridge } from './hooks/useBridge'
 import { useApiKeys } from './hooks/useApiKeys'
+import { usePaidSettings } from './hooks/usePaidSettings'
 import { usePaymentsProfile } from './hooks/usePaymentsProfile'
 import { secretsHeld } from './council/payments-view'
 import { actingComposerLine, isBridgeRoot, seatRefusal, setBridgeView, subscribeBridge } from './council/bridge'
@@ -33,6 +34,7 @@ import { SIGN_IN_TO_ATTACH, anonAttachOn, draftFiles, overLimit, guessKind, pdfP
 import { uploadAll } from './hooks/upload'
 import { STALE_APP } from './council/stale'
 import { FAKE_SENT_NOTE, FAKE_UPLOAD, fakeUpload } from './fixtures/fake-upload'
+import { armTone } from './council/tone'
 import { FourPanelShell, type MainInfo, type Side } from './shell'
 
 const CIRCLE =
@@ -58,6 +60,8 @@ export default function App() {
   // What the chips may offer: the stored keys, plus the profile's offered entries while the switch is on (payg.ts heldKinds).
   const secrets: Secrets = useMemo(() => secretsHeld(Object.keys(held), profile), [held, profile])
   const apiKeys = useApiKeys(user?.uid, isAnonymous)
+  // §15.30 undefined while PAID_SELF is off.
+  const paid = usePaidSettings(user?.uid, isAnonymous, apiKeys?.keys.map((k) => k.id).join() ?? '')
   // §14.2a: the selector's bridge rows read this; re-checked every 15 s so "online" turns "offline" on its own.
   useEffect(() => {
     const publish = () => {
@@ -93,13 +97,14 @@ export default function App() {
       setSubscriptions,
       bridge,
       apiKeys,
+      ...(paid ? { paid } : {}),
       ...(profile ? { profile } : {}),
       connects: {
         'openrouter-pkce': { connect: () => void connectOR(), status: orStatus },
         'perplexity-mcp': { connect: () => void connectPX(), status: pxStatus },
       },
     }),
-    [held, removeSecret, setDefaultSecret, subscriptions, setSubscriptions, bridge, apiKeys, profile, connectOR, orStatus, connectPX, pxStatus],
+    [held, removeSecret, setDefaultSecret, subscriptions, setSubscriptions, bridge, apiKeys, paid, profile, connectOR, orStatus, connectPX, pxStatus],
   )
   const { catalog } = useCatalog()
   const { harnesses } = useHarnesses()
@@ -199,7 +204,10 @@ export default function App() {
   }
 
   const sendPrompt = async () => {
-    if (uploading) return
+    // Within the press itself: only then may the page sound when the answer is in.
+    armTone()
+    // A prompt still on its way has no turn yet: a second one now would start another conversation.
+    if (uploading || conversation.pending) return
     const prompt = draft.trim()
     if (!prompt && attachments.length === 0) return
     const peers = council.peers
@@ -331,7 +339,7 @@ export default function App() {
           return (
             <div className="flex h-full flex-col items-center justify-center gap-6 px-4 py-16">
               {c.notice && (
-                <div className="text-sm text-amber-600 dark:text-amber-400" role="status">
+                <div className="text-sm text-foreground" role="status">
                   {c.notice}
                 </div>
               )}

@@ -166,6 +166,9 @@ export function programModelOf(catalog: SiteCatalog | undefined, mode: string, s
   return typeof entry?.id === 'string' && entry.id ? { model: entry.id } : {}
 }
 
+export const asksConnectors = (step: EventStep, seat: Pick<Peer, 'tools'>, catalog: SiteCatalog | undefined, page: boolean): boolean =>
+  page && step === 'respond' && !seat.tools && Array.isArray(catalog?.connectors) && catalog.connectors.some((c) => typeof c === 'string' && c.length > 0)
+
 /**
  * §14.11 a program seat's request body: as a web seat's that has no acting (respond with its tools,
  * grade and synthesize with none; the effort resolved by §14.7f over the program's efforts; files
@@ -187,6 +190,8 @@ export function programBody(o: {
   images?: boolean
   /** §15.28 A the ask names `tools: "none"`: `none` on every step. */
   none?: true
+  /** §14.11 "Connectors": a council seat's own call on a turn from our page. */
+  page?: boolean
 }): RequestBody {
   const implicit = (modeOf(o.catalog, o.mode) as { implicit?: unknown } | undefined)?.implicit === true
   const tools = programToolsFor(o.step, o.seat, o.catalog, o.grounding, { ...(o.images && o.files?.length ? { reads: o.site } : {}), ...(o.none ? { none: true as const } : {}) })
@@ -202,6 +207,7 @@ export function programBody(o: {
     deadline_ms: null,
     ...(o.files?.length ? { [REQUEST_FILES]: o.files } : {}),
     ...(o.seat.permissions !== undefined && !none ? { permissions: o.seat.permissions } : {}),
+    ...(!none && asksConnectors(o.step, o.seat, o.catalog, o.page === true) ? { connectors: true as const } : {}),
   }
   // §15.18 a seat on the program's own default: the request as defaultRequest says (no model, effort or level).
   return isHarnessDefault(o.seat.model) ? defaultRequest(body) : body

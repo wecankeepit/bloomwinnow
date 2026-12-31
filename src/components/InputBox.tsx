@@ -212,6 +212,8 @@ export function InputBox({
     >
       <div className="flex items-start justify-between">
         {corner('search history for this text', onSendSearch, <Search size={16} />, !hasContent)}
+        {/* Where its question mark goes (§18): between the two buttons, over nothing. */}
+        <span aria-hidden data-story="prompt" className="h-8 w-0.5" />
         {corner('send to the bloomwinnow secretary', onSendSecretary, <ClipboardPen size={16} />, !hasContent)}
       </div>
       <textarea
@@ -229,12 +231,12 @@ export function InputBox({
         <p className="px-2 pb-1 font-mono text-[10px] text-muted-foreground">{comingNote(grounding.value)}</p>
       )}
       {refusal && (
-        <p role="status" className="px-2 pb-1 text-right font-mono text-[11px] text-amber-600 dark:text-amber-400">
+        <p role="status" className="px-2 pb-1 text-right font-mono text-[11px] text-foreground">
           not sent: {refusal}
         </p>
       )}
       {acting && (
-        <p role="status" className={`px-2 pb-1 text-right font-mono text-[11px] ${acting.on ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground'}`}>
+        <p role="status" className={`px-2 pb-1 text-right font-mono text-[11px] ${acting.on ? 'text-foreground' : 'text-muted-foreground'}`}>
           {acting.text}
         </p>
       )}
@@ -263,9 +265,9 @@ export function InputBox({
                 title={`attachment ${i + 1}: ${a.file.name} · ${Math.ceil(a.file.size / 1024)} KB${state ? ` · ${state}` : ''}`}
               >
                 {/* Upload progress, as a bar under the name. */}
-                {f != null && f >= 0 && !a.upload && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-sky-500" style={{ width: `${f * 100}%` }} />}
+                {f != null && f >= 0 && !a.upload && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" style={{ width: `${f * 100}%` }} />}
                 <span className="truncate">{a.file.name}</span>
-                {state && <span className={`shrink-0 font-mono text-[10px] ${state === 'failed' ? 'text-red-500' : 'text-muted-foreground'}`}>{state}</span>}
+                {state && <span className={`shrink-0 font-mono text-[10px] ${state === 'failed' ? 'text-foreground' : 'text-muted-foreground'}`}>{state}</span>}
                 <button
                   type="button"
                   aria-label={`remove ${a.file.name}`}
@@ -299,7 +301,7 @@ export function InputBox({
         {corner(uploading ? 'uploading the files…' : refusal ? `not sent: it would be refused. ${refusal}` : 'send prompt', onSendPrompt, <Send size={16} />, !hasContent || uploading || !!refusal)}
       </div>
       {note && (
-        <p role="status" className="px-2 pt-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">
+        <p role="status" className="px-2 pt-1 font-mono text-[11px] text-foreground">
           {note}
           {note.includes(STALE_APP) && <ReloadButton />}
           {attachOff && note === attachOff && onSignIn && (

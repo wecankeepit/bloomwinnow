@@ -147,6 +147,9 @@ export function mergeNodes(reads: ReadonlyArray<NodeRead>, now: number, identiti
     const { parallel: _drop, ...rest } = first.data
     // program-seats §29: a client relies on `namedTools: "exact"` only where every machine that may take the turn says it.
     if (rest.namedTools !== undefined && mine.some((x) => x.c.data.namedTools !== rest.namedTools)) delete rest.namedTools
+    // program-seats §38: a machine without a connector runs the turn without it, so a request may ask wherever one has it.
+    const connectors = [...new Set(mine.flatMap((x) => (Array.isArray(x.c.data.connectors) ? (x.c.data.connectors as unknown[]) : [])))]
+    if (connectors.length) rest.connectors = connectors
     const line = owner ? chosen.get(id)!.line : undefined
     if (typeof rest.drivable === 'boolean' && isObj(line) && typeof line.drivable === 'boolean') rest.drivable = line.drivable
     catalogs.push({ id, data: figure === undefined ? { ...rest } : { ...rest, parallel: figure } })

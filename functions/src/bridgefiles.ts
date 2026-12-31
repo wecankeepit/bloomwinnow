@@ -141,9 +141,6 @@ export const outboxPrefix = (ownerUid: string, requestId: string) => `${OUTBOX}/
 export const outboxPath = (ownerUid: string, requestId: string, n: number) => `${outboxPrefix(ownerUid, requestId)}${n}`
 
 
-/** §14.9 the reason a grader's own picture is not sent: its grade of itself never counts. */
-export const OWN_ANSWER_LINE = 'your own answer; not graded by you'
-
 /**
  * What a bridge seat takes on one call (bridgeTakes): the kinds of `takes.kinds`, at most `count`
  * files of at most `bytes` each (as published, within §13's limits), of `mimes` when listed.
@@ -238,11 +235,8 @@ export function bridgeAttachments(
   take: Pick<BridgeTake, 'count' | 'bytes' | 'mimes'> & { kinds?: ArtifactKind[] },
   ownerUid: string,
   requestId: string,
-  /**
-   * §14.9 step 2: whether a part's file may be sent. false: never, a plain line (an earlier
-   * turn's file); a string: never, a line with that reason (a grader's own answer).
-   */
-  sendable: (eventId: string) => boolean | string = () => true,
+  /** §14.9 step 2: whether a part's file may be sent. false: never, a plain line (an earlier turn's file). */
+  sendable: (eventId: string) => boolean = () => true,
   textAsFile = false,
 ): { messages: ChatMessage[]; files: Array<OutboxFile & { from: string }> } {
   const files: Array<OutboxFile & { from: string }> = []
@@ -265,13 +259,11 @@ export function bridgeAttachments(
       const why =
         p.page !== undefined || may === false || a.lost || a.invalid
           ? undefined
-          : typeof may === 'string'
-            ? may
-            : problem
-              ? problem
-              : files.length >= count || total + a.bytes > TRANSFER.perEvent
-                ? filesLine(count)
-                : 'ok'
+          : problem
+            ? problem
+            : files.length >= count || total + a.bytes > TRANSFER.perEvent
+              ? filesLine(count)
+              : 'ok'
       if (why !== 'ok') {
         const line = manifestLine(p.label, a)
         return { type: 'text', text: why && !a.lost ? `${line.slice(0, -1)}; ${why}]` : line }

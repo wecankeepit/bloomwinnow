@@ -170,7 +170,12 @@ export { checkLongRuns } from './long-checks.js'
 export { cancelTurn, runTurn, runTurnLeg, runTurnPipeline } from './run.js'
 export { createApiKey, revokeApiKey, setApiKeyActing, setApiKeyLimit } from './apikeys.js'
 export { api } from './api.js'
+export { decide } from './decidehttp.js'
+// §15.30 each person's own switches and monthly limits for paid voices, paid videos and decisions (refuses while PAID_SELF is off).
+export { paidSettings } from './paidlimits.js'
 export { wakeRunner } from './runnerwake.js'
 // §19 a ticket for the harness in a visitor's browser (404 while WORK_TICKETS is off).
 export { work } from './work.js'
 export { runVideoAsk, runVideoStage } from './videojob.js'
+// §15.26 the trigger that has a voice service read a text aloud (nothing while SPEAK is off).
+export { runSpeakAsk } from './speakjob.js'

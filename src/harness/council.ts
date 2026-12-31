@@ -167,9 +167,9 @@ export async function runCouncil({ prompt, seats, ask, using, heard, send, waits
   clearTimeout(late)
   check()
 
-  // Nobody's own grade counts for them. Where an answer has no grade of another AI, there is nothing to compare: they stay in the order they came.
+  // Everyone's grade of their own answer counts, as on the server. Where an answer has no grade at all, there is nothing to compare: they stay in the order they came.
   const seated = answers.map((a) => a.seat)
-  const fair = seated.every((s) => Object.keys(grades[s] ?? {}).some((g) => g !== s))
+  const fair = seated.every((s) => Object.keys(grades[s] ?? {}).length > 0)
   const order = fair ? rank({ candidates: seated, graders: seated, grades }).rankings.map((r) => r.candidateId) : seated
   const ranked = order.map((s) => answers.find((a) => a.seat === s)!)
   council.stage = 'combining'

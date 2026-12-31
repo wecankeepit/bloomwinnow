@@ -277,6 +277,7 @@ export interface Dropped {
   kind: 'refusal' | 'empty' | 'error'
   reason: string
   eventId: string
+  after?: number
 }
 
 export interface TraceItem {

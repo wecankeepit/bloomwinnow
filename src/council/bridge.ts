@@ -361,11 +361,17 @@ export const CODING_NOT_BUILT = 'coding seats are not built yet'
 export const LONG_NOT_BUILT = 'long-running modes are not built yet'
 /**
  * §14.7d `refusing.unless`: "acting" when the mode is refused for every request that does not
- * carry `acting: true` (claude.ai's Chat while its browser connector is on). Read here only; for
- * now it changes nothing on the page beyond the refused state (the half-seat is not built).
+ * carry `acting: true` (claude.ai's Chat while a connector is on). Read by openWhereActing.
  */
 export const refusingUnless = (mode: Pick<BridgeMode, 'refusing'> | undefined): 'acting' | undefined =>
   mode?.refusing && typeof mode.refusing === 'object' && mode.refusing.unless === 'acting' ? 'acting' : undefined
+
+/**
+ * §14.7d (the backend's forPageTurn) a mode refused only for requests that do not act, and that acts on every council step: open here, since
+ * every request of a page turn to it acts.
+ */
+export const openWhereActing = (mode: Pick<BridgeMode, 'refusing' | 'actingSteps'> | undefined): boolean =>
+  refusingUnless(mode) === 'acting' && ACTING_EVERY_STEP && ACTING_LATER_TURNS && actingStepsOf(mode).length === COUNCIL_STEPS.length
 
 export const REFUSING = 'the bridge is refusing this mode right now'
 const refusingText = (r: BridgeMode['refusing']) => {
@@ -373,8 +379,8 @@ const refusingText = (r: BridgeMode['refusing']) => {
   const m = typeof r.message === 'string' ? r.message.replace(/\s+/g, ' ').trim().slice(0, 300) : ''
   return m || REFUSING
 }
-export const modeRefusal = (mode: Pick<BridgeMode, 'address' | 'long' | 'refusing'> | undefined) =>
-  mode?.address ? CODING_NOT_BUILT : mode?.long ? LONG_NOT_BUILT : refusingText(mode?.refusing)
+export const modeRefusal = (mode: Pick<BridgeMode, 'address' | 'long' | 'refusing' | 'actingSteps'> | undefined) =>
+  mode?.address ? CODING_NOT_BUILT : mode?.long ? LONG_NOT_BUILT : openWhereActing(mode) ? undefined : refusingText(mode?.refusing)
 /** §14.2: said on a mode marked searchAlwaysOn (offered; the backend sends acceptSiteSearch). */
 export const SEARCH_ALWAYS_ON = "this site's web search cannot be turned off"
 
@@ -727,13 +733,13 @@ export const respondChat = (p: { root?: string; route?: string; tools?: string[]
 
 /**
  * §14.7d the three parts of the page rule held by the backend's constants of the same names
- * (functions/src/bridgeseats.ts), all false at first; tests/by-step.test.ts pins each to the
+ * (functions/src/bridgeseats.ts); tests/by-step.test.ts pins each to the
  * server's value. ACTING_EVERY_MODE: while false, only a mode whose catalog lists an acting tool
  * that starts on. ACTING_LATER_TURNS: while false, only a conversation's first turn.
  * ACTING_WITH_FILES: while false, not with a prompt attachment.
  */
 export const ACTING_EVERY_MODE = true
-export const ACTING_LATER_TURNS = false
+export const ACTING_LATER_TURNS = true
 export const ACTING_WITH_FILES = true
 export const ACTING_EVERY_STEP = true
 

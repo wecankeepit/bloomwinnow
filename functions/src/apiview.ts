@@ -7,7 +7,7 @@ import { API_FILL } from './apiseats.js'
 import { API_CHAT } from './chat.js'
 import { API_STREAM } from './stream.js'
 import { answeredBy } from './subfallback.js'
-import { ASK_AUDIO, ASK_KEEP, ASK_VIDEO, FRONT_DOOR } from './frontdoor.js'
+import { ASK_AUDIO, ASK_KEEP, ASK_VIDEO, FRONT_DOOR, MAKE, SPEAK } from './frontdoor.js'
 
 // ---------------------------------------------------------------- routes
 
@@ -22,6 +22,9 @@ export type Route =
   | { name: 'askHeld'; id: string }
   | { name: 'askVideo'; id: string }
   | { name: 'askAudio'; id: string }
+  | { name: 'askMake'; id: string }
+  | { name: 'askSpeech'; id: string }
+  | { name: 'voices' }
   | { name: 'get'; cid: string; tid: string }
   | { name: 'cancel'; cid: string; tid: string }
   | { name: 'chat' }
@@ -34,11 +37,13 @@ const ASK = new RegExp(`^/v1/ask/${ID}/${ID}$`)
 const HELD = new RegExp(`^/v1/ask/held/${ID}$`)
 const VIDEO = new RegExp(`^/v1/ask/video/${ID}$`)
 const AUDIO = new RegExp(`^/v1/ask/audio/${ID}$`)
+const MAKEJOB = new RegExp(`^/v1/ask/make/${ID}$`)
+const SPEECH = new RegExp(`^/v1/ask/speech/${ID}$`)
 const CANCEL = new RegExp(`^/v1/runs/${ID}/${ID}/cancel$`)
 const EVENTS = new RegExp(`^/v1/runs/${ID}/${ID}/events$`)
 
 /** The route a request names; undefined when there is none (404). */
-export function routeOf(method: string, rawPath: string, picks = API_FILL, chat = API_CHAT, stream = API_STREAM, front = FRONT_DOOR, video = ASK_VIDEO, audio = ASK_AUDIO, keep = ASK_KEEP): Route | undefined {
+export function routeOf(method: string, rawPath: string, picks = API_FILL, chat = API_CHAT, stream = API_STREAM, front = FRONT_DOOR, video = ASK_VIDEO, audio = ASK_AUDIO, make = MAKE, speak = SPEAK, keep = ASK_KEEP): Route | undefined {
   const path = rawPath.replace(/\/+$/, '') || '/'
   const m = method.toUpperCase()
   if (m === 'GET' && path === '/v1/key') return { name: 'key' }
@@ -58,6 +63,13 @@ export function routeOf(method: string, rawPath: string, picks = API_FILL, chat 
   // §15.21 an audio ask's job (only while ASK_AUDIO and the front door are on; read before the run pattern, which it would match).
   const av = AUDIO.exec(path)
   if (front && audio && m === 'GET' && av) return { name: 'askAudio', id: av[1]! }
+  // §15.25 a make's job (only while MAKE and the front door are on; read before the run pattern, which it would match).
+  const mv = MAKEJOB.exec(path)
+  if (front && make && m === 'GET' && mv) return { name: 'askMake', id: mv[1]! }
+  // §15.26 the voices, and a text read aloud (only while SPEAK and the front door are on; read before the run pattern, which the second would match).
+  if (front && speak && m === 'GET' && path === '/v1/voices') return { name: 'voices' }
+  const sp = SPEECH.exec(path)
+  if (front && speak && m === 'GET' && sp) return { name: 'askSpeech', id: sp[1]! }
   const a = ASK.exec(path)
   if (m === 'GET' && a) return { name: 'askGet', cid: a[1]!, tid: a[2]! }
   if (front && keep && m === 'DELETE' && a) return { name: 'askDelete', cid: a[1]!, tid: a[2]! }
@@ -291,7 +303,8 @@ export function runView(cid: string, tid: string, turn: Turn, events: StoredEven
     ranking: turn.ranking,
     synthesis: turn.synthesis,
     stands: turn.stands,
-    dropped: turn.dropped,
+    // `after` is the page's (§5), not part of the API.
+    dropped: turn.dropped?.map(({ after: _after, ...d }) => d),
     substitutions: turn.substitutions,
     partial: turn.partial,
     unjudged: turn.unjudged,

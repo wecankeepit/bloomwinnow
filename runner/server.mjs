@@ -31,6 +31,7 @@ import { attemptLabel, createProxy, isFreeModel, planAttempts, TIMEOUTS } from '
 import { findProvider } from './providers.mjs'
 import { FREE_TIERS } from './freetiers.mjs'
 import { ADAPTERS } from './adapters/index.mjs'
+import { askVersions, builtVersions } from './versions.mjs'
 import { bearerOk, chooseWire, composePrompt, LineSplitter, jsonLine, newId, parseUids, ResponsesWriter, runLimits, UidPool, withSystem } from './lib.mjs'
 
 const PORT = Number(process.env.PORT || 8080)
@@ -83,13 +84,12 @@ log({ msg: 'isolation', ...isolation })
 
 // ---------------------------------------------------------------- versions
 
-const versions = {}
-for (const a of Object.values(ADAPTERS)) {
-  const r = spawnSync(a.versionCmd[0], a.versionCmd.slice(1), { encoding: 'utf8', timeout: 20_000, env: { PATH, HOME: '/tmp' } })
-  const out = `${r.stdout || ''}${r.stderr || ''}`.trim()
-  versions[a.id] = r.status === 0 ? (out.match(/\d+\.\d+\.\d+[\w.-]*/)?.[0] ?? out.slice(0, 80)) : null
-}
-log({ msg: 'versions', versions })
+// Read from the file the image was built with (versions.mjs). Without one (a run outside the image) the
+// CLIs are asked in the background once the server listens; until then a harness shows its pinned version.
+const VERSIONS_FILE = process.env.RUNNER_VERSIONS_FILE || new URL('./versions.json', import.meta.url).pathname
+const built = builtVersions(VERSIONS_FILE, Object.values(ADAPTERS))
+const versions = built ?? {}
+if (built) log({ msg: 'versions', versions })
 
 // ---------------------------------------------------------------- proxy
 
@@ -120,7 +120,9 @@ async function refreshFallbacks() {
     log({ msg: 'fallbacks refresh failed', error: e.message, fallbacks: fallbackList })
   }
 }
-await refreshFallbacks()
+// Only a runner with no baked list has to wait for the live one before it can take a run.
+const refreshed = refreshFallbacks()
+if (!BAKED.length) await refreshed
 setInterval(refreshFallbacks, 30 * 60_000).unref()
 
 const runs = new Map()
@@ -450,7 +452,7 @@ const server = http.createServer(async (req, res) => {
   if (!bearerOk(req.headers['authorization'], API_KEY)) return err(res, 401, 'bad or missing runner key')
   if (req.method === 'GET' && path === '/v1/harnesses')
     return json(res, 200, {
-      harnesses: Object.values(ADAPTERS).map((a) => ({ id: a.id, name: a.name, cli: a.cli, version: a.version, installed: versions[a.id], wires: a.wires, ...(a.providers ? { providers: a.providers } : {}), ...(a.userKeyOnly ? { userKeyOnly: true } : {}) })),
+      harnesses: Object.values(ADAPTERS).map((a) => ({ id: a.id, name: a.name, cli: a.cli, version: a.version, installed: versions[a.id] ?? null, wires: a.wires, ...(a.providers ? { providers: a.providers } : {}), ...(a.userKeyOnly ? { userKeyOnly: true } : {}) })),
       isolation,
       userKeys: USER_KEYS,
       runSeconds: RUN_SECONDS,
@@ -477,4 +479,9 @@ const server = http.createServer(async (req, res) => {
 })
 server.requestTimeout = 0
 server.headersTimeout = 30_000
-server.listen(PORT, () => log({ msg: 'listening', port: PORT, harnesses: Object.keys(ADAPTERS) }))
+server.listen(PORT, async () => {
+  log({ msg: 'listening', port: PORT, startMs: Math.round(performance.now()), harnesses: Object.keys(ADAPTERS) })
+  if (built) return
+  Object.assign(versions, await askVersions(Object.values(ADAPTERS), { path: PATH }))
+  log({ msg: 'versions', versions })
+})

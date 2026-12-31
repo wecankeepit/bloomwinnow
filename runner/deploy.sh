@@ -11,6 +11,8 @@ IMAGE="$REGION-docker.pkg.dev/$PROJECT/$REPO/runner:$TAG"
 FUNCTIONS_SA=YOUR_PROJECT_NUMBER-compute@developer.gserviceaccount.com
 RUNNER_SA="runner-agent@$PROJECT.iam.gserviceaccount.com"
 
+# One-time setup (accounts and permissions), only with RUNNER_SETUP=1: an ordinary deploy changes no IAM (AGENTS.md rule 5).
+if [ "${RUNNER_SETUP:-0}" = 1 ]; then
 # One-time setup, idempotent: the registry repo, the service account, its two secrets.
 gcloud artifacts repositories describe "$REPO" --project "$PROJECT" --location "$REGION" >/dev/null 2>&1 ||
   gcloud artifacts repositories create "$REPO" --project "$PROJECT" --location "$REGION" \
@@ -22,6 +24,7 @@ for SECRET in RUNNER_API_KEY OPENROUTER_KEY ZAI_API_KEY; do
   gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
     --member "serviceAccount:$RUNNER_SA" --role roles/secretmanager.secretAccessor --quiet >/dev/null
 done
+fi
 
 # Free fallbacks, best first, and the extra hosts' sources for them (runner/fallbacks.mjs
 # from system/catalog; proxy.mjs moves a call to them on a 429, a 5xx, a missing model,
@@ -55,9 +58,11 @@ gcloud run deploy "$SERVICE" \
   --set-env-vars "^@^RUNNER_RUN_SECONDS=230@RUNNER_UIDS=2001-2008@RUNNER_FALLBACKS=$FALLBACKS@RUNNER_SOURCES=$SOURCES@RUNNER_HOSTS=$RUNNER_HOSTS@RUNNER_USER_KEYS=1" \
   --set-secrets "RUNNER_API_KEY=RUNNER_API_KEY:latest,OPENROUTER_KEY=OPENROUTER_KEY:latest,ZAI_API_KEY=ZAI_API_KEY:latest"
 
+if [ "${RUNNER_SETUP:-0}" = 1 ]; then
 # Only the Functions runtime may call it.
 gcloud run services add-iam-policy-binding "$SERVICE" \
   --project "$PROJECT" --region "$REGION" \
   --member "serviceAccount:$FUNCTIONS_SA" --role roles/run.invoker --quiet >/dev/null
+fi
 
 gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format 'value(status.url)'

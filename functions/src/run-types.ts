@@ -190,7 +190,6 @@ export interface Ranking {
   rank: number
   /** Absent when only one response was gradable (nothing to compare, §9.3). */
   majorityGrade?: Grade
-  /** graderPeerId → grade. Self-grades and retests are excluded. */
   grades: Record<string, Grade>
   /** Graders (keys of `grades`) whose grade was given on a response with a lost artifact (§13.1). */
   partial?: string[]
@@ -214,7 +213,7 @@ export interface Turn {
   /** Set by cancelTurn; the pipeline aborts in-flight calls and ends with status 'error'. */
   cancelRequested?: boolean
   /** Peers whose response was not gradable this turn; they are not in ranking, grade or synthesize. */
-  dropped?: Array<{ peerId: string; kind: 'refusal' | 'empty' | 'error'; reason: string; eventId: string }>
+  dropped?: Array<{ peerId: string; kind: 'refusal' | 'empty' | 'error'; reason: string; eventId: string; /** How many seats stood in `arrivals` when it was dropped: its place on the page (§5). */ after?: number }>
   /** chat\*@free seats whose model was replaced after every source failed or the gate refused. */
   /** surrogate (§13.8): the seat's judging surrogate was substituted, not its generator. */
   /** reason 'outputs' (§13.4): the rank-1 seat passed over as writer; `detail` the kind it could not see. */

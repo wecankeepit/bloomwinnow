@@ -300,7 +300,7 @@ export const FREE_IDS: Record<Exclude<HostId, 'openrouter.com' | 'kilo.ai'>, Hos
     { id: 'gemini-3.6-flash', tools: true, context: 1_048_576, in: GEMINI_IN },
     { id: 'gemini-3.5-flash-lite', tools: true, context: 1_048_576, rpm: 15, rpd: 500, in: GEMINI_IN },
     { id: 'gemini-3.1-flash-lite', tools: true, context: 1_048_576, in: GEMINI_IN },
-    { id: 'gemini-3-flash-preview', tools: true, context: 1_048_576, in: GEMINI_IN },
+    { id: 'gemini-3-flash-preview', tools: true, context: 1_048_576, rpm: 5, rpd: 20, in: GEMINI_IN },
     { id: 'gemma-4-31b-it', tools: true, context: 262_144, in: ['image'] },
     { id: 'gemma-4-26b-a4b-it', tools: true, context: 262_144, in: ['image'] },
   ],
@@ -367,12 +367,21 @@ export function googleSays(status: number, body: string): { free?: boolean; rpd?
   return { free: true, ...(rpd ? { rpd } : {}) }
 }
 
+const GOOGLE_LIMITS: Record<string, { rpm: number; rpd: number }> = {
+  'gemini-helium': { rpm: 5, rpd: 20 },
+  'gemini-4-hydrogen': { rpm: 5, rpd: 20 },
+}
+
+/** All questions to Google together take at most this long: the nightly job has 180 s for everything (catalog.ts CHECK_MODELS_UNTIL_MS). */
+export const CHECK_GOOGLE_MS = 40_000
+
 /**
  * Google's chat models that are free today and not in FREE_IDS: each one that Google lists is asked one tiny question on the free key. Its project has no billing, so Google refuses a
  * paid-only model there with "limit: 0". Without one such refusal in the same round nothing shows that the project is still unbilled, and then none is added.
  * `was`: the ones found before with their daily limit, for a night on which Google gives no clear answer.
+ * The models are asked side by side, each limit being the model's own, and `within` ms ends them all.
  */
-export async function newGoogleModels(key: string, was: ReadonlyMap<string, number | undefined> = new Map()): Promise<HostModel[]> {
+export async function newGoogleModels(key: string, was: ReadonlyMap<string, number | undefined> = new Map(), within = CHECK_GOOGLE_MS): Promise<HostModel[]> {
   const base = 'https://generativelanguage.googleapis.com/v1beta/models'
   const headers = { 'x-goog-api-key': key, 'Content-Type': 'application/json' }
   const listed = ((await getJson(`${base}?pageSize=1000`, headers)) as { models?: Array<{ name?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }> }).models ?? []
@@ -381,23 +390,29 @@ export async function newGoogleModels(key: string, was: ReadonlyMap<string, numb
   const refused: string[] = []
   /** With why, so that a model missing from the list can be explained from the log. */
   const unclear: string[] = []
-  for (const m of listed) {
-    const id = (m.name ?? '').replace(/^models\//, '')
-    if (!/^(gemini|gemma)-/.test(id) || NOT_CHAT.test(id) || known.has(id) || !m.supportedGenerationMethods?.includes('generateContent')) continue
+  const asked = listed
+    .map((m) => ({ id: (m.name ?? '').replace(/^models\//, ''), m }))
+    .filter(({ id, m }) => /^(gemini|gemma)-/.test(id) && !NOT_CHAT.test(id) && !known.has(id) && m.supportedGenerationMethods?.includes('generateContent'))
+  const over = AbortSignal.timeout(within)
+  const says = await Promise.all(asked.map(async ({ id }) => {
     const ask = () => fetch(`${base}/${id}:generateContent`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Say OK.' }] }], generationConfig: { maxOutputTokens: 16 } }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.any([over, AbortSignal.timeout(20_000)]),
     }).then(async (r) => ({ status: String(r.status), ...googleSays(r.status, await r.text()) }), (e: Error) => ({ status: e.name, free: undefined, rpd: undefined }))
-    let says = await ask()
-    // Too busy for a moment, or no answer: once more.
-    if (says.free === undefined && !/^4/.test(says.status)) says = await ask()
-    if (says.free === undefined) unclear.push(`${id} (${says.status})`)
-    if (says.free === false) refused.push(id)
-    if (!(says.free ?? was.has(id))) continue
-    const rpd = says.rpd ?? was.get(id)
-    found.push({ id, tools: true, ...(m.inputTokenLimit ? { context: m.inputTokenLimit } : {}), ...(rpd ? { rpd } : {}), in: id.startsWith('gemma') ? ['image'] : GEMINI_IN })
+    const first = await ask()
+    // Too busy for a moment, or no answer: once more, while there is time.
+    return first.free === undefined && !/^4/.test(first.status) && !over.aborted ? ask() : first
+  }))
+  for (const [i, { id, m }] of asked.entries()) {
+    const said = says[i]!
+    if (said.free === undefined) unclear.push(`${id} (${said.status})`)
+    if (said.free === false) refused.push(id)
+    if (!(said.free ?? was.has(id))) continue
+    const limits = GOOGLE_LIMITS[id]
+    const rpd = said.rpd ?? limits?.rpd ?? was.get(id)
+    found.push({ id, tools: true, ...(m.inputTokenLimit ? { context: m.inputTokenLimit } : {}), ...(limits ? { rpm: limits.rpm } : {}), ...(rpd ? { rpd } : {}), in: id.startsWith('gemma') ? ['image'] : GEMINI_IN })
   }
   console.log(`google free tier: also free ${found.map((m) => m.id).join(', ') || 'none'}; not free ${refused.join(', ') || 'none'}; no clear answer ${unclear.join(', ') || 'none'}`)
   if (!refused.length) {

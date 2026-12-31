@@ -38,15 +38,15 @@ import { OPENROUTER_HOST, streamChat, type ChatMedia, type ChatParams, type Chat
 import { afterRespond, ARTIFACT_ANSWER_CHARS, decide, DEFAULT_REPLY, isEmptyText } from './gate.js'
 import { ArtifactCache, ArtifactSink, storageBlobs, stored, type Blobs } from './artifacts.js'
 import { storeMedia } from './media-store.js'
-import { gradeChat, OWN_ANSWER_LINE, bridgeAttachments, bridgePerceive, clearOutbox, fillOutbox, seenWhole, ingestBridgeFiles, notCarried } from './bridgefiles.js'
+import { gradeChat, bridgeAttachments, bridgePerceive, clearOutbox, fillOutbox, seenWhole, ingestBridgeFiles, notCarried } from './bridgefiles.js'
 import { checkUploads, ingestOne, promptRefOf, sightAfterRespond, sightedWriters, sightFiles, unseenOf, UPLOAD_ID, withSole } from './uploads.js'
 import { AUTO_MIN_LEFT_MS, AUTO_ROOT, AUTO_START_MS, AUTO_WAKE_MS, CUT_OFF_ERROR, cutOffWhileWorking, autoOrder, autoOutcome, pairSeat, StartWatch, type AutoPair, type AutoRecord } from './autoseat.js'
 import { attachedFacts } from './askimages.js'
 import { anonAttachOn, placedFilesOf, placedLine, ReadGrants, reserveAttach, SITE_ATTACH_DAY_BYTES, type PlacedFile } from './anonattach.js'
-import { callNamed, runNodeOf, API_LINKS, LINKS, asksLinks, seatTurnsNeeded, CHECK, LONG, LONG_ENDED_LINE, RUNNING as RUNNING_STATUS, askedLine, askedOf, longBusyLine, longToolOf, ACTING, ACTING_LATER_TURNS, actingStepsOf, actingToolsOn, laterTurnProblem, apiActingProblem, DRIVER, DRIVER_KIND, driverErrorLine, retryWaitMs, GOOGLE_SKIP_WHY, REQUEST_FILES, actingFor, actingLine, ownerAnswersFor, ownerAnswersKept, ownerAnswerLines, bridgeTakes, onceOnly, sentAgain, JUDGE_NOT_USED_LINE, gradeProblem, stepRefusal, stepsOf, takesStep, bridgeProblem, geminiPictureTurn, googleServed, withoutGoogle, cancelTurnRequests, chatFor, effortFor, emptyAnswerLine, endAwaitingBridgeEvents, closeRequest, enqueue, inputTooLong, itemsOf, modeOf, outcomeOf, requestIdOf, requestsOf, resolveSeat, seatInput, seatToolsProblem, siteOfRoot, toolsFor, watchRequest, TERMINAL, PROGRAM_SEATS, LANE, laneOf, type RequestBody as RequestBodyOf, type SiteCatalog } from './bridgeseats.js'
+import { callNamed, forPageTurn, runNodeOf, API_LINKS, LINKS, asksLinks, seatTurnsNeeded, CHECK, LONG, LONG_ENDED_LINE, RUNNING as RUNNING_STATUS, askedLine, askedOf, longBusyLine, longToolOf, ACTING, ACTING_LATER_TURNS, actingStepsOf, actingToolsOn, laterTurnProblem, apiActingProblem, DRIVER, DRIVER_KIND, driverErrorLine, retryWaitMs, GOOGLE_SKIP_WHY, REQUEST_FILES, actingFor, actingLine, ownerAnswersFor, ownerAnswersKept, ownerAnswerLines, bridgeTakes, onceOnly, sentAgain, JUDGE_NOT_USED_LINE, gradeProblem, stepRefusal, stepsOf, takesStep, bridgeProblem, geminiPictureTurn, googleServed, withoutGoogle, cancelTurnRequests, chatFor, effortFor, emptyAnswerLine, endAwaitingBridgeEvents, closeRequest, enqueue, inputTooLong, itemsOf, modeOf, outcomeOf, requestIdOf, requestsOf, resolveSeat, seatInput, seatToolsProblem, siteOfRoot, toolsFor, watchRequest, TERMINAL, PROGRAM_SEATS, LANE, laneOf, type RequestBody as RequestBodyOf, type SiteCatalog } from './bridgeseats.js'
 import { dbReader, readCatalog, readHeartbeat } from './bridgemerge.js'
 import { API_ACTING, actedBeyond, actedBeyondLine } from './acting.js'
-import { ArrivalGate, KeyCounter, LEG_DEAD_MS, LEG_MS, Parked, RUNNING, TURN_MAX_MS, callBase, legDead, resultOfEvent, seeded, turnMaxOf, unfinishedOf } from './legs.js'
+import { ArrivalGate, KeyCounter, LEG_DEAD_MS, LEG_MS, Parked, RUNNING, TURN_MAX_MS, callBase, dropEntry, legDead, resultOfEvent, seeded, turnMaxOf, unfinishedOf } from './legs.js'
 import { falPromptField, mediaBody, mediaEndpoint, runMedia, type MediaJob, type MediaResult } from './mediawire.js'
 import type { MediaEntry, MediaWire } from './media-catalog.js'
 import type { MediaGen } from './catalog.js'
@@ -777,9 +777,10 @@ export async function startTurn(who: { uid: string; anonymous: boolean }, data: 
   const actsLater: string[] = []
   // §14.2 bridge seats: the paired account only, its heartbeat fresh, each entry in its published catalog and not locked.
   if (council.peers.some((p) => siteOfRoot(p.root))) {
-    // Each site's published catalog, read once.
+    // Each site's published catalog, read once; as a page turn reads it, where this is one (§14.7d).
+    const pageTurn = (c: SiteCatalog | undefined) => (!api && !o.site ? forPageTurn(c) : c)
     const sites = [...new Set(council.peers.map((p) => siteOfRoot(p.root)).filter((x): x is string => !!x))]
-    const catalogs = new Map(await Promise.all(sites.map(async (s) => [s, asCatalog(await readCatalog(dbReader(db), uid, s), s)] as const)))
+    const catalogs = new Map(await Promise.all(sites.map(async (s) => [s, pageTurn(asCatalog(await readCatalog(dbReader(db), uid, s), s))] as const)))
     // §14.11 a seat on a program surface: refused while PROGRAM_SEATS is off, before the heartbeat is read;
     // then its permission level, links and tools (a web site seat may name no permission level).
     for (const p of council.peers.filter((x) => siteOfRoot(x.root))) {
@@ -1352,7 +1353,7 @@ export class Run {
   private skipped: SkippedCell[] = []
   /** §13.9 why the turn is partial (no judge, or no writer, could see the prompt's files). */
   private partialLines: string[] = []
-  /** §13.9 the one seat that could see the prompt's files when no other could: ranked without grades. */
+  /** §13.9 the one seat that could see the prompt's files when no other could: ranked without grades when its own answer got none. */
   private soleSighted: string | undefined
 
   // §14.4 legs
@@ -1361,6 +1362,8 @@ export class Run {
   private callKeys = new KeyCounter()
   private arrivalGate = new ArrivalGate([])
   private arrivalChain: Promise<unknown> = Promise.resolve()
+  /** Seats sent to `arrivals` so far, earlier legs' included. */
+  private arrivedSoFar = new Set<string>()
   /** Set when the leg parks: waits reject with Parked, live calls are cut, nothing is marked done. */
   parking = false
   /** External waits (bridge requests) this leg holds, with how to give them up when it parks. */
@@ -1475,6 +1478,7 @@ export class Run {
         this.tried.set(k, t)
       }
       this.arrivalGate = new ArrivalGate(this.turn.arrivals ?? [])
+    this.arrivedSoFar = new Set(this.turn.arrivals ?? [])
     }
     this.watcher = setInterval(() => {
       const holding = [...this.externals.values()].some((x) => (x.holdUntil?.() ?? 0) > Date.now())
@@ -1754,8 +1758,10 @@ export class Run {
     this.videoTurn = all.some((p) => this.mediaOf(p)?.wire === 'video')
     // §15.16 every candidate's surface too: a seat may move there mid-turn.
     const candidateSites = c.peers.flatMap((p) => (p.asked?.candidates ?? []).map((x) => x.site))
-    for (const site of new Set([...all.map((p) => siteOfRoot(p.root)).filter((x): x is string => !!x), ...candidateSites]))
-      this.bridgeCatalogs.set(site, asCatalog(await readCatalog(dbReader(this.db), uid, site), site) ?? { site, modes: [] })
+    for (const site of new Set([...all.map((p) => siteOfRoot(p.root)).filter((x): x is string => !!x), ...candidateSites])) {
+      const cat = asCatalog(await readCatalog(dbReader(this.db), uid, site), site) ?? { site, modes: [] }
+      this.bridgeCatalogs.set(site, !this.turn.api && !this.turn.site ? forPageTurn(cat) : cat)
+    }
     this.googleOut = geminiPictureTurn(this.turn.council.peers, (s) => this.bridgeCatalogs.get(s))
     this.anyClosed = async (waits) => {
       for (const w of waits) {
@@ -1986,8 +1992,6 @@ export class Run {
     })
   }
 
-  /** Each seat's respond event this turn (§14.9: a grader's own answer takes no place). */
-  private answerOf = new Map<string, string>()
   private pinned = new Map<string, string>()
   private notePinned(seatId: string, step: EventStep, by: unknown) {
     const v = ranAt(by)
@@ -2626,9 +2630,7 @@ export class Run {
     // §14.10 a long start carries no files: the prompt's attachments reach it as lines.
     const bridgeTake = bridgeSite && !longStart ? this.bridgeTakesOf(o.to, o.step) : undefined
     const history = bridgeTake ? this.historyRefs() : undefined
-    // §14.9: on grade, the grader's own answer takes no place: its pictures stay lines.
-    const own = bridgeTake && o.step === 'grade' ? this.answerOf.get(o.to.id) : undefined
-    const sendable = (eid: string): boolean | string => (history!.has(eid) ? false : eid === own ? OWN_ANSWER_LINE : true)
+    const sendable = (eid: string): boolean => !history!.has(eid)
     const rid = requestIdOf(this.tid, o.key ?? eref.id)
     let attached = bridgeTake ? bridgeAttachments(o.messages, this.resolver, bridgeTake, this.uid, rid, sendable) : undefined
     let wireIn = attached?.messages ?? o.messages
@@ -2765,7 +2767,7 @@ export class Run {
       // §15.28 A an ask that names `tools: "none"`: every request of it, on every step and every leg, carries `none` (programBody), and is refused below when this leg's catalog no longer lists `none`.
       const noTools = this.turn.api?.ask?.tools === 'none'
       bridgeBody = program
-        ? programBody({ site: bridgeSite, catalog: cat, mode, step: o.step, seat: this.turn.site && !siteOwnToolsOn() ? { ...o.to, tools: [NONE_TOOL] } : o.to, ...(effort ? { effort } : {}), input: seatInput(wire, { recall: o.recall === true }), ...(files ? { files } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', ...(this.turn.api?.ask?.images ? { images: true } : {}), ...(noTools ? { none: true as const } : {}) })
+        ? programBody({ site: bridgeSite, catalog: cat, mode, step: o.step, seat: this.turn.site && !siteOwnToolsOn() ? { ...o.to, tools: [NONE_TOOL] } : o.to, ...(effort ? { effort } : {}), input: seatInput(wire, { recall: o.recall === true }), ...(files ? { files } : {}), grounding: (this.turn.council.grounding ?? 'off') !== 'off', ...(this.turn.api?.ask?.images ? { images: true } : {}), ...(noTools ? { none: true as const } : {}), page: !this.turn.api && !this.turn.site && o.to.role === 'council' && !SURROGATES.has(o.to) && o.recall !== true })
         : {
             site: bridgeSite,
             mode,
@@ -3441,6 +3443,7 @@ export class Run {
   /** §13.6: a media seat whose job is still running when respond ends (Turn.generating). */
   /** Arrivals are appended in order (one write after another). */
   private recordArrival(peerId: string) {
+    this.arrivedSoFar.add(peerId)
     this.arrivalChain = this.arrivalChain.then(() => this.tref.update({ arrivals: FieldValue.arrayUnion(peerId) }).catch((e) => logger.warn('arrival write failed', { error: (e as Error).message })))
   }
 
@@ -3452,8 +3455,11 @@ export class Run {
 
   /** Record a peer as not gradable this turn, as it happens. */
   private async drop(peerId: string, kind: 'refusal' | 'empty' | 'error', reason: string, eventId: string) {
-    const entry: NonNullable<Turn['dropped']>[number] = { peerId, kind, reason: reason.slice(0, 500), eventId }
-    await this.tref.update({ dropped: FieldValue.arrayUnion(entry) }).catch((e) => logger.warn('drop write failed', { error: (e as Error).message }))
+    // Written in the arrivals' own chain, so the page sees both in the order `after` says (§5).
+    const entry = dropEntry(this.turn.dropped, { peerId, kind, reason: reason.slice(0, 500), eventId }, this.arrivedSoFar.size)
+    const write = this.arrivalChain.then(() => this.tref.update({ dropped: FieldValue.arrayUnion(entry) }).catch((e) => logger.warn('drop write failed', { error: (e as Error).message })))
+    this.arrivalChain = write
+    await write
   }
 
   // ------------------------------------------------------------ respond + grade cadence
@@ -3463,12 +3469,12 @@ export class Run {
    * perceive is not asked for and is recorded as skipped (not a grade).
    */
   private perceivable(grader: Peer, items: Array<GradeItem & { retest: boolean }>): Array<GradeItem & { retest: boolean }> {
-    // §14.9: per artifact: a bridge grader's count is used across the batch in order; its own
-    // answer takes no place (its self-grade never counts): its pictures go as lines, never skipped.
-    const counted = this.bridgeTakesOf(grader, 'grade')
-    const seen = this.seenLists(grader, 'grade', items.map((it) => (counted && it.peerId === grader.id ? it.artifacts?.filter((a) => a.kind === 'text') : it.artifacts)))
-    return items.filter((it, i) => {
-      const reason = seen[i]?.reason
+    // §14.9: per artifact: a bridge grader's count is used across the batch in order, its own answer
+    // last, so that it never takes another answer's place. It is sent and skipped like any other: its grade counts.
+    const inTurn = [...items.filter((it) => it.peerId !== grader.id), ...items.filter((it) => it.peerId === grader.id)]
+    const seen = new Map(this.seenLists(grader, 'grade', inTurn.map((it) => it.artifacts)).map((s, i) => [inTurn[i]!, s?.reason]))
+    return items.filter((it) => {
+      const reason = seen.get(it)
       if (!reason) return true
       if (!this.skipped.some((c) => c.graderPeerId === grader.id && c.peerId === it.peerId)) this.skipped.push({ graderPeerId: grader.id, peerId: it.peerId, reason })
       return false
@@ -3592,7 +3598,6 @@ export class Run {
         await this.arrivalGate.ready(peer.id)
         if (!this.arrivalGate.recordedHas(peer.id)) this.recordArrival(peer.id)
         arrived.set(peer.id, { peer, text, model: this.shownModel(peer), eventId: eid, ...(artifacts ? { artifacts } : {}) })
-        this.answerOf.set(peer.id, eid)
         came = true
         this.arrivalGate.settle(peer.id)
         enough?.answered()
@@ -3888,7 +3893,7 @@ export class Run {
     const partial: Record<string, string[]> = {}
     for (const { grader, grades: gs } of results) {
       for (const g of gs) {
-        if (g.selfGrade || g.retest) continue
+        if (g.retest) continue
         const row = (grades[g.peerId] ??= {})
         if (!row[grader]) {
           row[grader] = g.grade
@@ -3899,7 +3904,7 @@ export class Run {
     // A peer no one graded is left out: the engine would impute C to an empty column.
     const candidates = arrived.map((a) => a.peer.id).filter((id) => Object.keys(grades[id] ?? {}).length > 0)
     const model = new Map(arrived.map((a) => [a.peer.id, a.model]))
-    // §13.9 exactly one sighted seat: ranked without grades, after every graded seat.
+    // §13.9 exactly one sighted seat whose own answer got no grade: ranked without grades, after every graded seat.
     const sole = this.soleSighted && model.has(this.soleSighted) ? { peerId: this.soleSighted, model: model.get(this.soleSighted)! } : undefined
     if (candidates.length === 0) {
       if (sole) return withSole([], sole)

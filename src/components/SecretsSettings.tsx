@@ -8,6 +8,8 @@ import type { Held, SubscriptionKind, Subscriptions } from '../hooks/useSecrets'
 import type { BridgeControl } from '../hooks/useBridge'
 import { BridgeSettings } from './BridgeSettings'
 import { ApiKeysSettings } from './ApiKeysSettings'
+import { PaidFeatures } from './PaidFeatures'
+import type { PaidControl } from '../hooks/usePaidSettings'
 import type { ApiKeysControl } from '../hooks/useApiKeys'
 import type { Profile } from '../../functions/src/payg'
 import { ONEBROWSER_LINE, paygRows } from '../council/payments-view'
@@ -27,6 +29,8 @@ export interface SecretsSettingsProps {
   bridge?: BridgeControl
   /** bloomwinnow API keys (api/slice1): absent for anonymous users. */
   apiKeys?: ApiKeysControl
+  /** §15.30 the account's own switches and limits for paid use; absent while PAID_SELF is off. */
+  paid?: PaidControl
   /** §16 B2: the onebrowser payments profile, present only while PAYMENTS_PROFILE is on and one is read. */
   profile?: Profile
 }
@@ -75,6 +79,7 @@ export function SecretsSettings(props: SecretsSettingsProps) {
       {!props.isAnonymous && props.setSubscriptions && <SubscriptionFlags value={props.subscriptions ?? {}} set={props.setSubscriptions} />}
       <BridgeSettings bridge={props.bridge} signIn={props.signIn} />
       <ApiKeysSettings {...(props.apiKeys ? { apiKeys: props.apiKeys } : {})} signIn={props.signIn} />
+      {props.paid && props.apiKeys && <PaidFeatures paid={props.paid} keys={props.apiKeys.keys} />}
     </div>
   )
 }

@@ -11,8 +11,8 @@ export function OwnerAnswers({ event, className = '' }: { event: { response?: ob
     <div className={`flex flex-col gap-1 font-mono text-[11px] text-muted-foreground ${className}`}>
       {o.answered.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-violet-600 dark:text-violet-400">{answeredLine(o.answered.length)}</summary>
-          <ol className="mt-1 flex flex-col gap-2 border-l border-violet-500/40 pl-3">
+          <summary className="cursor-pointer text-muted-foreground">{answeredLine(o.answered.length)}</summary>
+          <ol className="mt-1 flex flex-col gap-2 border-l border-foreground/30 pl-3">
             {o.answered.map((q, i) => (
               <li key={i} className="flex flex-col gap-0.5">
                 <div>
@@ -29,7 +29,7 @@ export function OwnerAnswers({ event, className = '' }: { event: { response?: ob
                           <li key={j} className={chosen ? 'text-foreground' : ''}>
                             <span aria-hidden>{chosen ? '● ' : '○ '}</span>
                             <span className="whitespace-pre-wrap break-words">{opt}</span>
-                            {chosen && <span className="text-violet-600 dark:text-violet-400"> (chosen)</span>}
+                            {chosen && <span className="text-muted-foreground"> (chosen)</span>}
                           </li>
                         )
                       })}
@@ -48,8 +48,8 @@ export function OwnerAnswers({ event, className = '' }: { event: { response?: ob
       {aDrop && <div>{aDrop}</div>}
       {o.granted.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-violet-600 dark:text-violet-400">{grantedLine(o.granted.length)}</summary>
-          <div className="mt-1 border-l border-violet-500/40 pl-3">
+          <summary className="cursor-pointer text-muted-foreground">{grantedLine(o.granted.length)}</summary>
+          <div className="mt-1 border-l border-foreground/30 pl-3">
             <div className="mb-1">{READ_ONLY_PROCEED}</div>
             <ol className="flex flex-col gap-2">
               {o.granted.map((g, i) => (

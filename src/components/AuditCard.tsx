@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { CopyButton } from './CopyButton'
 export { CopyButton }
-import { collapsedLabel, shownModel, shownText, type Peer } from '../council/council'
+import { shownModel, shownText, type Peer } from '../council/council'
 import type { ChatMessage, GateDecision, GateKind, RunEvent, TraceItem, Turn } from '../council/run-types'
 import { contentCopy, partLine, partsOf, resolvePart } from '../council/artifacts'
 import { passedOverText, promptPart, unseenOnCall, unseenText, writerPassedOver, type AttachmentLookup } from '../council/prompt-files'
@@ -12,15 +12,16 @@ import { askedRows, researching, researchingText } from '../council/long'
 import { MAY_HAVE_ACTED, callSurface, fallbackView, isNotActingItem, mayHaveActed, notActingReason, attachedLine, bridgeEnd, effortLine, fileRefusedLine, mediaLine, noPictureLine, siteFilesLine, byText, finishView, gapText, inputLine, permissionsLine, reformattedLine, replyLine, siteCouldSearch, statusRows, toolLines, traceText, usageLine } from '../council/bridge-call'
 import { ArtifactList, ArtifactView } from './ArtifactView'
 import { chipStyle, clock, ms, peerById, plural, vendorLabel } from '../council/run-view'
+import { responsesOf, seatName } from '../council/story'
 import { FinishAtSite, OwnerAnswers } from './OwnerAnswers'
 
 const STATUS_TONE: Record<RunEvent['status'], string> = {
   pending: 'text-muted-foreground',
-  streaming: 'text-sky-500',
-  ok: 'text-emerald-500',
-  salvaged: 'text-amber-500',
-  error: 'text-red-500',
-  awaiting: 'text-violet-500',
+  streaming: 'text-muted-foreground',
+  ok: 'text-muted-foreground',
+  salvaged: 'text-foreground',
+  error: 'text-foreground',
+  awaiting: 'text-muted-foreground',
 }
 
 /** Re-render every 100 ms while `on`, for live latency. */
@@ -110,10 +111,10 @@ function MessageBlock({ m, events, turn }: { m: ChatMessage; events: Ev[]; turn:
 
 const KIND_TONE: Record<TraceItem['kind'], string> = {
   reasoning: 'text-muted-foreground',
-  call: 'text-sky-500',
-  output: 'text-emerald-500',
+  call: 'text-muted-foreground',
+  output: 'text-muted-foreground',
   message: 'text-foreground',
-  status: 'text-amber-500',
+  status: 'text-foreground',
 }
 
 /** One trace item: +Δms, kind, tool, and its text, collapsed to one line until opened. */
@@ -173,10 +174,10 @@ function TraceTimeline({ trace, sent, color }: { trace: TraceItem[]; sent?: numb
 }
 
 const GATE_TONE: Record<GateKind, string> = {
-  answer: 'text-emerald-500',
-  question: 'text-sky-500',
-  refusal: 'text-red-500',
-  empty: 'text-red-500',
+  answer: 'text-muted-foreground',
+  question: 'text-muted-foreground',
+  refusal: 'text-foreground',
+  empty: 'text-foreground',
 }
 
 /** The secretary's verdict on a reply: kind, reason, and (question) the reply it gave for the user. */
@@ -254,30 +255,30 @@ function BridgeBlock({ e, grounding, peer }: { e: Ev; grounding?: string; peer?:
             <span>{a.text}</span>
           </div>
         ))}
-        {researching(e) && <div className="text-violet-500">{researchingText(researching(e)!)}</div>}
+        {researching(e) && <div className="text-muted-foreground">{researchingText(researching(e)!)}</div>}
         {fallback && (
           <>
             {fallback.after.map((l) => (
-              <div key={l} className="text-amber-600 dark:text-amber-400">
+              <div key={l} className="text-foreground">
                 {l}
               </div>
             ))}
-            <div className="text-emerald-600 dark:text-emerald-400">{fallback.answered}</div>
+            <div className="text-muted-foreground">{fallback.answered}</div>
           </>
         )}
         {by && <div>selected: {by}</div>}
         {permissions && <div>{permissions}</div>}
         {usage && <div className="text-muted-foreground">{usage}</div>}
-        {effort && <div className={effort.amber ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}>{effort.text}</div>}
+        {effort && <div className={effort.amber ? 'text-foreground' : 'text-muted-foreground'}>{effort.text}</div>}
         {thinkingRecorded(e) && <div className="text-muted-foreground">{thinkingRecorded(e)}</div>}
         {tools.map((l) => (
-          <div key={l} className={/ordinary chat/.test(l) ? 'text-amber-600 dark:text-amber-400' : ''}>
+          <div key={l} className={/ordinary chat/.test(l) ? 'text-foreground' : ''}>
             {l}
           </div>
         ))}
-        {searched && <div className="text-amber-600 dark:text-amber-400">{searched}</div>}
+        {searched && <div className="text-foreground">{searched}</div>}
         {/* §14.7d: this respond could have acted and went without: the backend's reason, as written. */}
-        {notActingReason(e.trace) && <div className="text-amber-600 dark:text-amber-400">{notActingReason(e.trace)}</div>}
+        {notActingReason(e.trace) && <div className="text-foreground">{notActingReason(e.trace)}</div>}
         {input && <div>{input}</div>}
         {attached && (
           <div className="text-muted-foreground" title={attached.title}>
@@ -290,12 +291,12 @@ function BridgeBlock({ e, grounding, peer }: { e: Ev; grounding?: string; peer?:
           </div>
         )}
         {reply && <div>{reply}</div>}
-        {finish && <div className={finish.amber ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}>{finish.text}</div>}
+        {finish && <div className={finish.amber ? 'text-foreground' : 'text-muted-foreground'}>{finish.text}</div>}
         {siteFilesLine(b.artifacts, e.response.artifacts) && <div className="text-muted-foreground">{siteFilesLine(b.artifacts, e.response.artifacts)}</div>}
         {mediaLine(b.media) && <div className="text-muted-foreground">{mediaLine(b.media)}</div>}
-        {noPictureLine(e) && <div className="text-amber-600 dark:text-amber-400">{noPictureLine(e)}</div>}
-        {end && <div className={end.tone === 'error' ? 'text-red-500' : 'text-muted-foreground'}>{end.text}{mayHaveActed(e) ? `; ${MAY_HAVE_ACTED}` : ''}<FinishAtSite bridge={b} /></div>}
-        {refused && <div className="text-red-500">{refused}</div>}
+        {noPictureLine(e) && <div className="text-foreground">{noPictureLine(e)}</div>}
+        {end && <div className={end.tone === 'error' ? 'text-foreground' : 'text-muted-foreground'}>{end.text}{mayHaveActed(e) ? `; ${MAY_HAVE_ACTED}` : ''}<FinishAtSite bridge={b} /></div>}
+        {refused && <div className="text-foreground">{refused}</div>}
         {programTrace && <ProgramTrace {...programTrace} />}
         {}
         <OwnerAnswers event={e} />
@@ -376,8 +377,9 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
   const color = peer ? (peer.color.startsWith('#') ? peer.color : '#ffe119') : 'var(--muted-foreground)'
   // §13.4: on the writer's synthesize line, why the rank-1 seat did not write (reason 'outputs').
   const passedOver = e.step === 'synthesize' && e.from.peerId === turn.synthesis?.writerPeerId ? writerPassedOver(turn) : undefined
+  const nameOf = (id: string) => seatName(turn, responsesOf(turn, events as (Ev & { id: string })[]), id)
   const rank1 = peerById(turn, passedOver?.seat)
-  const passed = passedOver && peer ? passedOverText(rank1 ? collapsedLabel(rank1) : passedOver.seat, collapsedLabel(peer), passedOver.detail) : undefined
+  const passed = passedOver && peer ? passedOverText(rank1 ? nameOf(rank1.id) : passedOver.seat, nameOf(peer.id), passedOver.detail) : undefined
   const fallback = fallbackView(peer, e)
 
   return (
@@ -408,7 +410,7 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
                 {' '}
                 <span className="text-muted-foreground">·</span> for{' '}
                 <span className="rounded px-1" style={chipStyle(forPeer)} title={shownModel(forPeer.model)}>
-                  {collapsedLabel(forPeer)}
+                  {nameOf(forPeer.id)}
                 </span>
               </>
             )}
@@ -416,7 +418,7 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
           {surrogateOf(e, peer) && (
             <>
               <span className="text-muted-foreground">·</span>
-              <span className="text-violet-500" title={isBridgeRoot(peer?.root) ? `${shownModel(surrogateOf(e, peer)!.model)} grades in this seat's place, in a temporary chat at the same site (§14.7c)` : `${shownModel(surrogateOf(e, peer)!.model)} on ${surrogateOf(e, peer)!.root} is this seat's judging surrogate (§13.8)`}>
+              <span className="text-muted-foreground" title={isBridgeRoot(peer?.root) ? `${shownModel(surrogateOf(e, peer)!.model)} grades in this seat's place, in a temporary chat at the same site (§14.7c)` : `${shownModel(surrogateOf(e, peer)!.model)} on ${surrogateOf(e, peer)!.root} is this seat's judging surrogate (§13.8)`}>
                 {e.step === 'synthesize' ? (judgeWrote(e, peer) ? 'written by the judge' : 'brief by surrogate') : isBridgeRoot(peer?.root) ? 'graded by' : 'surrogate judge'} {shownModel(surrogateOf(e, peer)!.model)}
               </span>
             </>
@@ -424,14 +426,14 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
           {passed && (
             <>
               <span className="text-muted-foreground">·</span>
-              <span className="text-amber-600 dark:text-amber-400">{passed}</span>
+              <span className="text-foreground">{passed}</span>
             </>
           )}
           {fallback?.fellBack && (
             // §15.16: this seat's first subscription was used up, and another answered (the lines are in the bridge block).
             <>
               <span className="text-muted-foreground">·</span>
-              <span className="text-amber-600 dark:text-amber-400" title={[...fallback.after, fallback.answered].join('\n')}>
+              <span className="text-foreground" title={[...fallback.after, fallback.answered].join('\n')}>
                 fell back
               </span>
             </>
@@ -455,7 +457,7 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
           {e.request.stripped && (
             <>
               <span className="text-muted-foreground">·</span>
-              <span className="text-amber-500" title={`media removed after ${e.request.stripped.after} was rejected: ${e.request.stripped.labels.join(', ')}`}>
+              <span className="text-foreground" title={`media removed after ${e.request.stripped.after} was rejected: ${e.request.stripped.labels.join(', ')}`}>
                 media removed
               </span>
             </>
@@ -497,17 +499,17 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
             )}
           </div>
           {(e.awaiting || e.late || e.costLookup) && (
-            <div className="flex flex-col gap-0.5 rounded-md border border-violet-500/40 px-2 py-1 font-mono text-[11px]">
+            <div className="flex flex-col gap-0.5 rounded-md border border-foreground/30 px-2 py-1 font-mono text-[11px]">
               {e.awaiting && (
                 <div>
-                  <span className="text-violet-500">awaiting</span> {e.awaiting.provider} job {e.awaiting.jobId} · since {clock(ms(e.awaiting.since))} · gives up {clock(ms(e.awaiting.giveUpAt))}
+                  <span className="text-muted-foreground">awaiting</span> {e.awaiting.provider} job {e.awaiting.jobId} · since {clock(ms(e.awaiting.since))} · gives up {clock(ms(e.awaiting.giveUpAt))}
                   {e.awaiting.mayBill ? ' · may bill' : ''}
                   <div className="text-muted-foreground">{e.awaiting.note}</div>
                 </div>
               )}
               {e.late && (
                 <div>
-                  <span className={e.late.outcome === 'stored' ? 'text-emerald-500' : 'text-amber-500'}>late · {e.late.outcome}</span> at {clock(ms(e.late.at))}
+                  <span className={e.late.outcome === 'stored' ? 'text-muted-foreground' : 'text-foreground'}>late · {e.late.outcome}</span> at {clock(ms(e.late.at))}
                   <div className="text-muted-foreground">{e.late.note}</div>
                 </div>
               )}
@@ -516,13 +518,13 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
           )}
           {e.bridge && <BridgeBlock e={e} grounding={turn.council?.grounding} peer={peer} />}
           {e.request.stripped && (
-            <div className="rounded-md border border-amber-500/50 px-2 py-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">
+            <div className="rounded-md border border-foreground/50 px-2 py-1 font-mono text-[11px] text-foreground">
               media removed after the provider rejected it (see event {e.request.stripped.after}): {e.request.stripped.labels.join(', ')} sent as a
               line, not as media
             </div>
           )}
           {unseen && (
-            <div className="rounded-md border border-amber-500/50 px-2 py-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">
+            <div className="rounded-md border border-foreground/50 px-2 py-1 font-mono text-[11px] text-foreground">
               {unseen}: it was sent a line naming the file in its place
             </div>
           )}
@@ -547,7 +549,7 @@ export function AuditCard({ event: e, turn, peer, events = [] }: { event: Ev; tu
               <ArtifactList artifacts={e.response.artifacts} />
             </div>
           ) : null}
-          {e.error && !(e.bridge && bridgeEnd(e.bridge, e.error)) && <div className="rounded-md border border-red-500/40 px-2 py-1 font-mono text-[11px] text-red-500">{e.error}</div>}
+          {e.error && !(e.bridge && bridgeEnd(e.bridge, e.error)) && <div className="rounded-md border border-foreground/50 px-2 py-1 font-mono text-[11px] text-foreground">{e.error}</div>}
         </div>
       )}
     </div>

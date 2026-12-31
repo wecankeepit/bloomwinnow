@@ -31,14 +31,26 @@ function inline(text: string): ReactNode[] {
   return parts
 }
 
-/** A line that is a heading, a dividing line or a list's point, as it is meant to be read; null for any other. */
+/** A line that is a heading or a dividing line, as it is meant to be read; null for any other. */
 function marked(line: string): ReactNode | null {
   const heading = /^ {0,3}(#{1,6})[ \t]+(\S.*)$/.exec(line)
   if (heading) return <strong className={heading[1].length < 3 ? 'text-[1.15em]' : 'text-[1.05em]'}>{inline(heading[2].replace(/\*\*/g, ''))}</strong>
   if (/^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/.test(line)) return <span role="separator" className="inline-block w-full border-t border-border align-middle" />
-  const point = /^([ \t]*)[*+-][ \t]+(\S.*)$/.exec(line)
-  if (point) return <>{point[1]}• {inline(point[2])}</>
   return null
+}
+
+/** A list's point or numbered step: its wrapped lines start under its text, not under the mark. */
+function point(line: string): ReactNode | null {
+  const m = /^([ \t]*)(?:[*+-]|(\d{1,3}[.)]))[ \t]+(\S.*)$/.exec(line)
+  if (!m) return null
+  const deep = m[1].replace(/\t/g, '    ').length
+  const wide = m[2] ? `${Math.max(2, m[2].length) * 0.62 + 0.3}em` : '0.9em'
+  return (
+    <span className="flex" style={deep ? { marginLeft: `${deep * 0.45}em` } : undefined}>
+      <span className="shrink-0" style={{ minWidth: wide }}>{m[2] ?? '•'} </span>
+      <span className="min-w-0 flex-1">{inline(m[3])}</span>
+    </span>
+  )
 }
 
 /**
@@ -52,14 +64,16 @@ export function Prose({ text, className = '' }: { text: string; className?: stri
     const fence = /^\s*(```|~~~)/.test(line)
     const literal = fenced || fence
     if (fence) fenced = !fenced
-    return literal ? line : (marked(line) ?? inline(line))
+    const item = literal ? null : point(line)
+    if (item) return { item }
+    return { line: literal ? line : (marked(line) ?? inline(line)) }
   })
   return (
     <div className={`whitespace-pre-wrap break-words ${className}`}>
       {shown.map((line, i) => (
         <Fragment key={i}>
-          {line}
-          {i < lines.length - 1 && '\n'}
+          {/* A point is a block of its own and ends its line itself. */}
+          {'item' in line ? line.item : <>{line.line}{i < lines.length - 1 && '\n'}</>}
         </Fragment>
       ))}
     </div>

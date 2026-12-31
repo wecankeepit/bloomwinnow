@@ -3,7 +3,9 @@ import { logger } from 'firebase-functions'
 import { HttpsError } from 'firebase-functions/v2/https'
 import { API_ACTING } from './acting.js'
 import { frontStart, generalScheme, generalWorld, ownerPlans, readRun, readShape, startAsk, startRun, waitFor, waitOfError } from './api.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, VIDEO_SUB } from './frontdoor.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, GENERAL_ASK, MAKE, VIDEO_SUB } from './frontdoor.js'
+import { isMakeBody, makeAskOf } from './makeask.js'
+import { makeDeps, readMake, startMake, viewOf, type MakeDeps } from './makejob.js'
 import { heldView } from './frontstore.js'
 import { callerOf, shortId, withKeyActing, withKeyRun, type ApiCaller } from './apikeys.js'
 import { READ_MARGIN_MS } from './apiview.js'
@@ -22,6 +24,7 @@ import {
   heldReadResult,
   audioResult,
   generalResult,
+  makeResult,
   measureResult,
   videoResult,
   heldResult,
@@ -84,6 +87,10 @@ export interface McpDeps {
   videoDeps?: (db: Firestore) => VideoDeps
   /** §15.22 GENERAL_ASK (tests pass their own): `ask` takes `need`. */
   general?: boolean
+  /** §15.25 MAKE (tests pass their own): `ask` takes need.out video with a maker, `get_run` make_id. */
+  make?: boolean
+  /** §15.25 the make job's parts (tests pass stubs). */
+  makeDeps?: (db: Firestore) => MakeDeps
   /** §15.22 what the free measure reads and how it prices a paid step (tests pass stubs). */
   generalWorld?: (db: Firestore, who: ApiCaller, g: GeneralAsk) => GeneralWorld
   /** §15.22 slice 3: the operator's scheme (tests); absent: read from the payments profile. */
@@ -112,6 +119,7 @@ const defaults = (): McpDeps => ({
   videoSub: VIDEO_SUB,
   audio: ASK_AUDIO,
   general: GENERAL_ASK,
+  make: MAKE,
   readRun,
   waitFor,
   deadlineMs: deadlineOf,
@@ -167,6 +175,9 @@ async function callTool(name: ToolName, args: unknown, who: ApiCaller, p: Progre
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
   // §15.20 video asks and their jobs: a direct paid Google call, not a run.
   // §15.22 the general ask: `need` is the whole ask. While GENERAL_ASK is off, `need` falls to askBody below and is refused by name.
+  // §15.25 a make: need.out video with a maker. While MAKE is off it falls through to the general ask, which refuses it as it always did.
+  if (d.front && d.make && name === 'ask' && isMakeBody(a)) return makeAskTool(db, a, who, d)
+  if (d.front && d.make && name === 'get_run' && a.make_id !== undefined) return makeReadTool(db, a, who, d)
   if (d.front && d.general && name === 'ask' && Object.hasOwn(a, 'need')) return generalAskTool(db, a, who, p, d)
   if (d.front && d.video && name === 'ask' && a.kind === 'video') return videoAskTool(db, a, who, p, d)
   if (d.front && d.video && name === 'get_run' && a.video_id !== undefined) return videoReadTool(db, a, who, p, d)
@@ -326,6 +337,24 @@ async function audioAskTool(db: Firestore, a: Record<string, unknown>, who: ApiC
   return withScheme(audioResult(view), op)
 }
 
+/** §15.25 `ask` with need.out video and a maker: refused in words, measured in the call, or a job (a video takes minutes: it is never held). */
+async function makeAskTool(db: Firestore, a: Record<string, unknown>, who: ApiCaller, d: McpDeps): Promise<ToolResult> {
+  const ask = makeAskOf(a, 'ask')
+  if ('refuse' in ask) return toolError(ask.refuse, 'invalid-argument')
+  const got = await startMake((d.makeDeps ?? makeDeps)(db), who, ask)
+  if ('measure' in got) return makeResult(got.measure)
+  const view = viewOf(got.id, got.job)
+  return makeResult(got.again ? { ...view, again: true } : view)
+}
+
+/** §15.25 `get_run` with make_id: the job, as GET /v1/ask/make/{id} reads it (another account's, or none, is "no such make"). */
+async function makeReadTool(db: Firestore, a: Record<string, unknown>, who: ApiCaller, d: McpDeps): Promise<ToolResult> {
+  const extra = Object.keys(a).filter((k) => k !== 'make_id')
+  if (extra.length) return toolError(`get_run takes make_id alone, not ${extra.slice(0, 5).join(', ')}`, 'invalid-argument')
+  if (typeof a.make_id !== 'string' || !a.make_id) return toolError('make_id is the make_id that ask returned', 'invalid-argument')
+  return makeResult(await readMake((d.makeDeps ?? makeDeps)(db), who.uid, a.make_id))
+}
+
 /** §15.21 `get_run` with audio_id: the job, as GET /v1/ask/audio/{id} reads it (another account's, or none, is "no such audio ask"). */
 async function audioReadTool(db: Firestore, a: Record<string, unknown>, who: ApiCaller, p: Progress, d: McpDeps): Promise<ToolResult> {
   if (a.run_id !== undefined || a.ask_id !== undefined || a.video_id !== undefined) return toolError('get_run takes audio_id alone', 'invalid-argument')
@@ -437,7 +466,7 @@ export async function serveMcp(req: { method: string; headers: Record<string, st
     case 'ping':
       return void res.status(200).json(rpcResult(id, {}))
     case 'tools/list':
-      return void res.status(200).json(rpcResult(id, { tools: toolList({ fallback: d.fallback, base, front: !!d.front, images: !!d.images, noTools: !!d.noTools, keep: !!d.keep, video: !!d.video, videoSub: !!d.videoSub, audio: !!d.audio, general: !!d.general }) }))
+      return void res.status(200).json(rpcResult(id, { tools: toolList({ fallback: d.fallback, base, front: !!d.front, images: !!d.images, noTools: !!d.noTools, keep: !!d.keep, video: !!d.video, videoSub: !!d.videoSub, audio: !!d.audio, general: !!d.general, make: !!d.make }) }))
     case 'tools/call': {
       const name = params.name
       if (typeof name !== 'string' || !(TOOL_NAMES as readonly string[]).includes(name)) return void res.status(200).json(rpcError(id, RPC.invalidParams, `no such tool: ${String(name)}; the tools are ${TOOL_NAMES.join(', ')}`))

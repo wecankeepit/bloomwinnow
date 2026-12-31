@@ -1,5 +1,5 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, KeyRound, Plus } from 'lucide-react'
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { AlertTriangle, ChevronDown, KeyRound, Plus } from 'lucide-react'
 import { judgeShortfall, pictureJudgeShortfall } from '../council/artifacts'
 import { autoJudgeLine, autoJudges } from '../council/surrogate'
 import { findModel } from '../council/catalog'
@@ -10,6 +10,12 @@ import { PeerChip } from './PeerChip'
 import { chipNote, pagesNote, type PromptFile } from '../council/prompt-files'
 import type { PickerDeps } from './Pickers'
 import { SecretsSettings, type SecretsSettingsProps } from './SecretsSettings'
+
+const Say = ({ children }: { children: ReactNode }) => (
+  <div className="text-center text-xs text-foreground" role="status">
+    {children}
+  </div>
+)
 
 export interface Account {
   isAnonymous: boolean
@@ -32,7 +38,7 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
   /** The keys settings: held secrets and how to remove or connect them. */
   /** Why a provider's model list could not load, by provider id. */
   providerErrors?: Record<string, string>
-  keys: Pick<SecretsSettingsProps, 'held' | 'removeSecret' | 'connects' | 'setDefaultSecret' | 'subscriptions' | 'setSubscriptions' | 'bridge' | 'apiKeys' | 'profile'>
+  keys: Pick<SecretsSettingsProps, 'held' | 'removeSecret' | 'connects' | 'setDefaultSecret' | 'subscriptions' | 'setSubscriptions' | 'bridge' | 'apiKeys' | 'paid' | 'profile'>
   /** Expanded chip mode: shared with the transcript's answer chips. */
   verbose: boolean
   onToggleVerbose: () => void
@@ -84,12 +90,22 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
   const pickerLine = useSyncExternalStore(subscribeBridge, () => temporaryPickerLine(c.peers))
   // §14.10: a seat with a research tool on starts a long run; said beside the estimate. A snapshot, so it follows the catalogs.
   const research = useSyncExternalStore(subscribeBridge, () => c.peers.some((p) => p.role === 'council' && isResearchSeat(p)))
-  // §14.8: while the bridge's driver is down, the estimate line says why instead (amber).
+  // §14.8: while the bridge's driver is down, the estimate line says why instead.
   const driver = useSyncExternalStore(subscribeBridge, driverDownLine)
   const budget = useSyncExternalStore(subscribeBridge, () => bridgeView().budget)
   // §14.7: a Google model beside a Gemini picture seat; one plain line under the estimate, never blocks.
   // Read as a snapshot so it changes when the catalogs (which tool makes pictures) arrive.
   const googleNote = useSyncExternalStore(subscribeBridge, () => googleBesideGeminiPicture([c.secretary, ...c.peers]))
+  const [notesOpen, setNotesOpen] = useState(false)
+  const notes = [
+    estimate && !driver ? `${bridgeSeats === 1 ? '1 bridge seat' : `${bridgeSeats} bridge seats`}: about ${estimate.calls} calls (an answer and a grade each), one at a time, about 2 minutes each: roughly ${estimate.minutes} minutes before the turn finishes, more if one writes the synthesis${budget ? `; ${budget.left} seat ${budget.left === 1 ? 'turn' : 'turns'} left today (${budget.used} of ${budget.limit} used)` : ''}` : '',
+    research && !driver ? RESEARCH_ESTIMATE : '',
+    bridgeSeats > 0 ? ORDINARY_CHATS : '',
+    pickerLine ?? '',
+    claudeBridgeSeat([c.secretary, ...c.peers]) ? CLAUDE_ALLOWANCE : '',
+    googleNote ? GOOGLE_BESIDE_GEMINI_PICTURE : '',
+    pictureLine ?? '',
+  ].filter(Boolean)
   const openFor = (id: string) => (which: OpenPicker['which'] | null) => c.setOpen(which ? { id, which } : null)
 
   return (
@@ -97,7 +113,7 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
       {settingsOpen && (
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm">
           <label className="flex flex-col items-center gap-1">
-            <span className="font-medium">prioritize</span>
+            <span data-story="slider" className="font-medium">prioritize</span>
             <input
               type="range"
               min={0}
@@ -189,6 +205,7 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
         </button>
         <button
           type="button"
+          data-story="seats"
           onClick={() => setSettingsOpen((o) => !o)}
           title={settingsOpen ? 'hide council settings' : 'show council settings'}
           className={`flex h-7 items-center gap-1 rounded-md bg-muted px-2 text-[10px] leading-none ${
@@ -207,60 +224,28 @@ export function CouncilPanel({ council, account, keys, providerErrors, verbose, 
           </span>
         </button>
       </div>
-      {estimate && driver && (
-        <div className="text-center text-xs text-amber-600 dark:text-amber-400" role="status">
-          {driver}
-        </div>
+      {/* What stands in the way is said; the rest is one line that opens. */}
+      {estimate && driver && <Say>{driver}</Say>}
+      {/* Foreseen (seatRefusal): the server refuses a seat that cannot grade beside others, or one that acts on every step on a later turn. */}
+      {gradeRefusal && <Say>{gradeRefusal}</Say>}
+      {estimate && !driver && budget && estimate.calls > budget.left && (
+        <Say>{`${budget.left} seat ${budget.left === 1 ? 'turn' : 'turns'} left today (${budget.used} of ${budget.limit} used): this turn needs about ${estimate.calls}, and the bridge refuses past its daily limit`}</Say>
       )}
-      {estimate && !driver && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {bridgeSeats === 1 ? '1 bridge seat' : `${bridgeSeats} bridge seats`}: about {estimate.calls} calls (an answer and a grade each), one at a time, about 2 minutes each: roughly {estimate.minutes} minutes before the turn finishes, more if one writes the synthesis
-          {budget && (
-            <span className={estimate.calls > budget.left ? 'text-amber-600 dark:text-amber-400' : undefined}>
-              {`; ${budget.left} seat ${budget.left === 1 ? 'turn' : 'turns'} left today (${budget.used} of ${budget.limit} used)`}
-              {estimate.calls > budget.left ? `: this turn needs about ${estimate.calls}, and the bridge refuses past its daily limit` : ''}
-            </span>
+      {notes.length > 0 && (
+        <div className="text-center text-xs text-muted-foreground">
+          <button type="button" aria-expanded={notesOpen} onClick={() => setNotesOpen((o) => !o)} className="hover:text-foreground">
+            {estimate && !driver ? `about ${estimate.minutes} minutes: ${bridgeSeats === 1 ? '1 agent answers' : `${bridgeSeats} agents answer`} at your own sites, one at a time` : `${notes.length === 1 ? 'a note' : `${notes.length} notes`} on these agents`}
+            <ChevronDown size={12} aria-hidden className={`ml-1 inline transition-transform ${notesOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {notesOpen && (
+            <div role="status" className="mx-auto mt-1 flex max-w-2xl flex-col gap-1">
+              {notes.map((l) => <div key={l}>{l}</div>)}
+            </div>
           )}
         </div>
       )}
-      {/* Foreseen (seatRefusal): the server refuses a seat that cannot grade beside others, or one that acts on every step on a later turn. */}
-      {gradeRefusal && (
-        <div className="text-center text-xs text-amber-600 dark:text-amber-400" role="status">
-          {gradeRefusal}
-        </div>
-      )}
-      {research && !driver && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {RESEARCH_ESTIMATE}
-        </div>
-      )}
-      {bridgeSeats > 0 && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {ORDINARY_CHATS}
-        </div>
-      )}
-      {pickerLine && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {pickerLine}
-        </div>
-      )}
-      {claudeBridgeSeat([c.secretary, ...c.peers]) && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {CLAUDE_ALLOWANCE}
-        </div>
-      )}
-      {googleNote && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {GOOGLE_BESIDE_GEMINI_PICTURE}
-        </div>
-      )}
-      {pictureLine && (
-        <div className="text-center text-xs text-muted-foreground" role="status">
-          {pictureLine}
-        </div>
-      )}
       {shortfall.length > 0 && (
-        <div className="flex flex-col items-center gap-0.5 text-center text-xs text-amber-600 dark:text-amber-400" role="status">
+        <div className="flex flex-col items-center gap-0.5 text-center text-xs text-foreground" role="status">
           {shortfall.map((line) => (
             <span key={line} className="flex items-start gap-1">
               <AlertTriangle size={12} className="mt-0.5 shrink-0" />

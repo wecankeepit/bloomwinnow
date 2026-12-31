@@ -113,6 +113,8 @@ export interface LiveStats {
   refusals: number
   /** respond calls that ended 'ok' and were not dropped by the gate. */
   okAnswers: number
+  /** The median seconds from sending to the whole answer, over the okAnswers a free source gave (run-contract §10.1). Absent when there were none. */
+  medianAnswerS?: number
   /** ISO time of the newest event scanned. */
   asOf: string
   /** The same counts split by the host that served each call (events' to.host). */

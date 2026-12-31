@@ -124,6 +124,8 @@ export interface ModelEntry extends SharedModelEntry {
     refusals: number
     /** respond calls that ended 'ok' and were not dropped by the gate. */
     okAnswers: number
+    /** The median seconds from sending to the whole answer, over the okAnswers a free source gave. */
+    medianAnswerS?: number
     /** ISO time of the newest event scanned. */
     asOf: string
     /** Per-host cooldown signal (§10.1): the cascade skips a host that rate-limited in the last 2 hours; rateLimited counts 429s, overloads and timeouts, as above. */

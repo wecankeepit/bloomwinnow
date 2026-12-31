@@ -27,7 +27,9 @@ export function Simulacrum({ onStart, grounding, thinking }: Props) {
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}
     >
-      <div className="h-8" />
+      <div className="flex h-8 justify-center">
+        <span aria-hidden data-story="prompt" className="h-8 w-0.5" />
+      </div>
       <textarea
         value=""
         onChange={(e) => onStart(e.target.value, [])}

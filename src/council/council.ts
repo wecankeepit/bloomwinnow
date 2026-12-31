@@ -254,10 +254,20 @@ export function nextColor(used: string[]): string {
   return PALETTE.find((c) => !used.includes(c)) ?? PALETTE[used.length % PALETTE.length]!
 }
 
-/** Black or white text for a background color. */
+const INK = '#0b0f1a'
+
+/** The contrast of two colors, 1 to 21 (WCAG 2). */
+export function contrast(a: string, b: string): number {
+  const light = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16)
+    const [r, g, bl] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }
+  const [x, y] = [light(a), light(b)]
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+
+/** Black or white text for a background color, whichever reads better. */
 export function inkFor(hex: string): string {
-  const n = parseInt(hex.slice(1), 16)
-  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255
-  const lum = 0.299 * r + 0.587 * g + 0.114 * b
-  return lum > 150 ? '#0b0f1a' : '#ffffff'
+  return contrast(hex, INK) >= contrast(hex, '#ffffff') ? INK : '#ffffff'
 }

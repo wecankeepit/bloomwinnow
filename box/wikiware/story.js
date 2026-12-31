@@ -1,4 +1,4 @@
-const KEYS = ['id', 'date', 'subject', 'text', 'about', 'approximate'];
+const KEYS = ['id', 'date', 'subject', 'text', 'about', 'approximate'], SUBJECTS = ['human', 'ai', 'human or ai', 'agent'];
 
 /** A target's part on the page, or null when it has none. */
 function placeOf(target, parts) {
@@ -22,9 +22,10 @@ function readStory(text, parts, files = [], note = '') {
     const places = [], passages = [], warnings = [], ids = new Set();
     const numberOf = (place) => {
         const known = places.findIndex((p) => (place.at ? p.in === place.in && p.at === place.at : !p.at && p.name === place.name));
-        return known >= 0 ? known : places.push({ ...(place.at ? { in: place.in, at: place.at, side: place.side || 'beside' } : {}), name: place.name || 'this', ...(place.whole ? { whole: true } : {}), ...(place.corner === false ? { corner: false } : {}) }) - 1;
+        return known >= 0 ? known : places.push({ ...(place.at ? { in: place.in, at: place.at, side: place.side || 'beside' } : {}), name: place.name || 'this', ...(place.whole ? { whole: true } : {}), ...(place.control ? { control: true } : {}), ...(place.corner === false ? { corner: false } : {}) }) - 1;
     };
-    for (const part of Object.values(parts)) if (part && part.whole) numberOf(part);
+    for (const part of Object.values(parts)) if (part && (part.whole || part.control)) numberOf(part);
+    if (!places.some((p) => p.control)) throw new Error('no part has `control: true`, so nothing would show the question marks');
     let last = '';
     for (const [i, item] of list.entries()) {
         const fault = (what) => { throw new Error(`annotations.json, passage ${i + 1}: ${what}`); };
@@ -38,7 +39,7 @@ function readStory(text, parts, files = [], note = '') {
         const day = item.date.slice(0, 10), before = last.slice(0, 10);
         if (last && (day < before || (day === before && item.date.length > 10 && last.length > 10 && when < Date.parse(last)))) fault('it is older than the one before it');
         last = item.date;
-        if (!['human', 'agent'].includes(item.subject)) fault('its subject is neither "human" nor "agent"');
+        if (!SUBJECTS.includes(item.subject)) fault(`its subject is none of ${SUBJECTS.map((s) => `"${s}"`).join(', ')}`);
         if (typeof item.text !== 'string' || !item.text.trim()) fault('it has no text');
         if (!Array.isArray(item.about) || !item.about.length) fault('it is about nothing');
         const at = new Set(), code = new Set();
@@ -56,3 +57,17 @@ function readStory(text, parts, files = [], note = '') {
 }
 
 module.exports = { readStory };
+
+// In a site's build: node wikiware/story.js <annotations.json> <its parts, a .json file> <where the page's story.json goes>
+// The file of parts: { "note": "…", "parts": { "prompt-box": { "at": "…", "name": "…" }, … } }. A site of one page need not name it.
+if (require.main === module) {
+    const fs = require('node:fs'), path = require('node:path'), [from, map, to] = process.argv.slice(2);
+    if (!to) { console.error('node story.js <annotations.json> <parts.json> <story.json>'); process.exit(2); }
+    const { note, parts } = JSON.parse(fs.readFileSync(map, 'utf8'));
+    for (const part of Object.values(parts)) if (part?.at) part.in ??= 'page';
+    const { story, warnings } = readStory(fs.readFileSync(from, 'utf8'), parts, [], note);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, `${JSON.stringify(story)}\n`);
+    warnings.forEach((w) => console.warn(`story: ${w}`));
+    console.log(`story.json: ${story.passages.length} passages, ${story.places.length} places`);
+}

@@ -1,0 +1,544 @@
+[
+ {
+  "id": "a001",
+  "date": "2026-07-21",
+  "subject": "human",
+  "text": "Before this site exists, the human is already working out how several AIs can judge one another fairly. An AI may be inclined to favor its own answer. But if it skipped that one, it would be judging by a different set than the others. So everyone should read and grade every answer, their own among them, and nobody is told whose it is.",
+  "about": [
+   {
+    "part": "grades"
+   }
+  ]
+ },
+ {
+  "id": "a002",
+  "date": "2026-11-03",
+  "subject": "human",
+  "text": "An older site by the same human puts a question to several chatbots at once. The new one is to take over what has proved itself there, and to leave behind whatever was hardly used. It starts from an empty page.",
+  "about": [
+   {
+    "project": true
+   }
+  ]
+ },
+ {
+  "id": "a003",
+  "date": "2026-11-03",
+  "subject": "human",
+  "text": "First comes the frame alone. In the middle there is a large space, and at each of the four edges a panel that can be opened, pulled to any size and shut again. The buttons for this must always be in sight without attracting attention, on a phone as well as on a large screen.",
+  "about": [
+   {
+    "part": "panels"
+   }
+  ]
+ },
+ {
+  "id": "a004",
+  "date": "2026-11-03",
+  "subject": "human",
+  "text": "Before anything is put into them, the middle and the four panels are filled with plain colors, so that their behavior can be tried on several devices.",
+  "about": [
+   {
+    "part": "panels"
+   }
+  ]
+ },
+ {
+  "id": "a005",
+  "date": "2026-11-03",
+  "subject": "human",
+  "text": "The name is too long for a separate little box under each part, as the older site has. One box will do for the whole word, and the three colors stay.",
+  "about": [
+   {
+    "part": "logo"
+   }
+  ]
+ },
+ {
+  "id": "a006",
+  "date": "2026-11-03",
+  "subject": "human",
+  "text": "The buttons that open the panels become small arrows in circles. They move away from the middle of each edge toward the corners, and those below mirror those above.",
+  "about": [
+   {
+    "part": "panels"
+   }
+  ]
+ },
+ {
+  "id": "a007",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "One more button closes everything that is open, and all the explanations on the page are removed.",
+  "about": [
+   {
+    "part": "panels"
+   }
+  ]
+ },
+ {
+  "id": "a008",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "What chiefly sets the new site apart is that not only bare models should sit on the council. A model can also come together with a program that lets it search, calculate and work in several steps.",
+  "about": [
+   {
+    "project": true
+   },
+   {
+    "part": "harnesses"
+   }
+  ]
+ },
+ {
+  "id": "a009",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "Someone who comes for the first time sees the motto and a field for a question, and both must fit on the smallest screen. The field is only a stand-in. With the first letter that one types, the lower panel opens, and the writing goes on in the real one there.",
+  "about": [
+   {
+    "part": "prompt"
+   },
+   {
+    "part": "motto"
+   }
+  ]
+ },
+ {
+  "id": "a010",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "One field is enough for everything that one can type. It has three buttons in three corners. The first asks the council, the second asks the site about itself, and the third searches through earlier conversations.",
+  "about": [
+   {
+    "part": "prompt"
+   },
+   {
+    "part": "history"
+   }
+  ]
+ },
+ {
+  "id": "a011",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "Unlike its predecessor, the field accepts files, and it grows with the text instead of having a button for that.",
+  "about": [
+   {
+    "part": "prompt"
+   },
+   {
+    "part": "files"
+   }
+  ]
+ },
+ {
+  "id": "a012",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "For the empty field they choose a short, friendly question.",
+  "about": [
+   {
+    "part": "prompt"
+   }
+  ]
+ },
+ {
+  "id": "a013",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "How does one put together a council whose members each consist of two parts? A member first appears in gray with a model proposed. It takes on its color once the program that is to run the model has been settled as well.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a014",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "What somebody can’t use yet should be visible all the same, but gray. As soon as they add the key that is needed, it comes alive by itself.",
+  "about": [
+   {
+    "part": "seats"
+   },
+   {
+    "part": "keys"
+   }
+  ]
+ },
+ {
+  "id": "a015",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "Whoever brings nothing at all should still get a real idea of what the site can do. From there it should be easy to add more, as far as one wishes and is willing to pay somebody else for it.",
+  "about": [
+   {
+    "part": "free"
+   }
+  ]
+ },
+ {
+  "id": "a016",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "Besides its members the council has a secretary, striped in three colors. It isn’t counted as a member. It does small jobs behind the scenes and can answer questions about the site, for which it is to know how the site is built.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a017",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "On the narrow label of a member only the program is named, and the model comes up when one points at it. This is also meant as a gentle hint to mix different ones. No two should have the same color.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a018",
+  "date": "2026-11-04",
+  "subject": "human",
+  "text": "Each member gets two small arrows, one on the left for the program and one on the right for the model, because either can be changed without the other. The lists that open become shorter as one types.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a019",
+  "date": "2026-11-05",
+  "subject": "human",
+  "text": "The slider that decides which models are proposed is taken over from the older site, where it has worked well. It runs from the fastest to the most intelligent, with good value for money in between.",
+  "about": [
+   {
+    "part": "slider"
+   }
+  ]
+ },
+ {
+  "id": "a020",
+  "date": "2026-11-05",
+  "subject": "human",
+  "text": "Free models often haven’t been tested by anybody, so they can’t be put on the same scale. The human suggests going by how much they are used, since what many people choose is probably not bad.",
+  "about": [
+   {
+    "part": "slider"
+   },
+   {
+    "part": "free"
+   }
+  ]
+ },
+ {
+  "id": "a021",
+  "date": "2026-11-05",
+  "subject": "human",
+  "text": "The lists contain far fewer models than exist, and only those that write text. The human sees no reason for this. Whatever can be called should be available.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a022",
+  "date": "2026-11-05",
+  "subject": "human",
+  "text": "A double click on a member shows its full description, and in the lists nothing may be cut off.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a023",
+  "date": "2026-11-05",
+  "subject": "human",
+  "text": "For the grading they go back to the version that came out of the earlier experiments. Two elaborate levels of it that were never used are dropped. They also warn against leaning too much on these tests, since the questions in them had known answers, unlike most of what people ask.",
+  "about": [
+   {
+    "part": "grades"
+   }
+  ]
+ },
+ {
+  "id": "a024",
+  "date": "2026-11-05",
+  "subject": "human",
+  "text": "What the human values most in the older site is that nothing is hidden. With the clean view turned off, one can follow every step, with what was sent to whom, when, and what came back. The new site has to offer the same, and in a form that is easier to read.",
+  "about": [
+   {
+    "part": "answers"
+   }
+  ]
+ },
+ {
+  "id": "a025",
+  "date": "2026-11-06",
+  "subject": "human",
+  "text": "The first program to join the council runs on the site’s own machines with free models, so that it is there for everybody. It may be slower for that reason. Otherwise it should be set up to do its best, whatever the question.",
+  "about": [
+   {
+    "part": "harnesses"
+   },
+   {
+    "part": "free"
+   }
+  ]
+ },
+ {
+  "id": "a026",
+  "date": "2026-11-06",
+  "subject": "human",
+  "text": "A member that stops to ask for permission holds up the whole council. So each should be allowed from the start to go through to the end on its own, and the secretary answers what still comes up.",
+  "about": [
+   {
+    "part": "harnesses"
+   }
+  ]
+ },
+ {
+  "id": "a027",
+  "date": "2026-11-06",
+  "subject": "human",
+  "text": "One source of free models isn’t dependable enough. The site should look for the best free model in several places, and only when it can’t be had anywhere go on to the next best. In this way as many answers and grades as one asked for should always come together.",
+  "about": [
+   {
+    "part": "free"
+   }
+  ]
+ },
+ {
+  "id": "a028",
+  "date": "2026-11-06",
+  "subject": "human",
+  "text": "In the end this choice is simply labeled as free, because the same models can also be used by other members of the council.",
+  "about": [
+   {
+    "part": "free"
+   }
+  ]
+ },
+ {
+  "id": "a029",
+  "date": "2026-11-06",
+  "subject": "human",
+  "text": "Someone also has to stand ready when one of the members fails. For this the human wants a model that is above all dependable.",
+  "about": [
+   {
+    "part": "final"
+   }
+  ]
+ },
+ {
+  "id": "a030",
+  "date": "2026-11-07",
+  "subject": "human",
+  "text": "Which of these programs are worth offering? For models there are rankings, and for programs hardly anything comparable. A fixed list would soon be out of date, so an AI is to look around every week and suggest what should be added or removed.",
+  "about": [
+   {
+    "part": "harnesses"
+   }
+  ]
+ },
+ {
+  "id": "a031",
+  "date": "2026-11-08",
+  "subject": "human",
+  "text": "Then they go through the list one by one. For each program it has to be found out whether it can be run for nothing, and otherwise which key it takes.",
+  "about": [
+   {
+    "part": "harnesses"
+   },
+   {
+    "part": "keys"
+   }
+  ]
+ },
+ {
+  "id": "a032",
+  "date": "2026-11-08",
+  "subject": "human",
+  "text": "Some models on the list already contain such a program. These belong in the list of programs rather than in that of models.",
+  "about": [
+   {
+    "part": "harnesses"
+   }
+  ]
+ },
+ {
+  "id": "a033",
+  "date": "2026-11-08",
+  "subject": "human",
+  "text": "A key that somebody has added works for them alone. Neither a free visitor nor anyone else may ever draw on it. Within that limit they should be able to use whatever they have paid for.",
+  "about": [
+   {
+    "part": "keys"
+   }
+  ]
+ },
+ {
+  "id": "a034",
+  "date": "2026-11-09",
+  "subject": "human",
+  "text": "Whether the web may be searched is decided for each question, down beside the field, and not for each member of the council.",
+  "about": [
+   {
+    "part": "prompt"
+   }
+  ]
+ },
+ {
+  "id": "a035",
+  "date": "2026-11-10",
+  "subject": "human",
+  "text": "An answer doesn’t have to be text. A member may hand in pictures, sound or other files, and the others should judge everything that it has produced. The human wants the foundations changed for this now rather than later.",
+  "about": [
+   {
+    "part": "answers"
+   },
+   {
+    "part": "files"
+   }
+  ]
+ },
+ {
+  "id": "a036",
+  "date": "2026-11-11",
+  "subject": "human",
+  "text": "A model that can only draw is unable to grade. Another one then takes its place as a judge, chosen so that no maker has two votes. Visitors notice this only when they pick such a model.",
+  "about": [
+   {
+    "part": "grades"
+   }
+  ]
+ },
+ {
+  "id": "a037",
+  "date": "2026-11-17",
+  "subject": "human",
+  "text": "Everything that can be done on the page should also be possible from a program. Other projects could then ask here instead of each having its own arrangement with a provider, even if they want only one answer and no council.",
+  "about": [
+   {
+    "part": "api"
+   }
+  ]
+ },
+ {
+  "id": "a038",
+  "date": "2026-11-24",
+  "subject": "human",
+  "text": "When one chooses a program, the model that fits it best should be filled in at once, according to where the slider stands. There should be one list on the left and one on the right and nothing further, or the site becomes a burden.",
+  "about": [
+   {
+    "part": "seats"
+   }
+  ]
+ },
+ {
+  "id": "a039",
+  "date": "2026-11-24",
+  "subject": "human",
+  "text": "How long to think is also set beside the field. Every maker has its own names for this, so the site uses one scale with five steps, and the same step applies to the whole council.",
+  "about": [
+   {
+    "part": "prompt"
+   }
+  ]
+ },
+ {
+  "id": "a040",
+  "date": "2026-11-24",
+  "subject": "human",
+  "text": "One principle isn’t to be touched. Those who answer are also those who judge, and the one who writes the final answer always comes from among them.",
+  "about": [
+   {
+    "part": "final"
+   },
+   {
+    "part": "grades"
+   }
+  ]
+ },
+ {
+  "id": "a041",
+  "date": "2026-11-30",
+  "subject": "human",
+  "text": "Whoever can answer a question, the human objects, can also answer the question of how good an answer is. So the members that until now only gave answers are to grade as well.",
+  "about": [
+   {
+    "part": "grades"
+   }
+  ]
+ },
+ {
+  "id": "a042",
+  "date": "2026-12-08",
+  "subject": "human",
+  "text": "Keeping keys is moved out of this site and into a companion program on the user’s own computer. The site only learns from it what is available, and offers its choices accordingly.",
+  "about": [
+   {
+    "part": "keys"
+   }
+  ]
+ },
+ {
+  "id": "a043",
+  "date": "2026-12-26",
+  "subject": "human",
+  "text": "The motto gets one more word. It promises something better than an AI agent on its own, while the older site is left with the chatbots.",
+  "about": [
+   {
+    "part": "motto"
+   }
+  ]
+ },
+ {
+  "id": "a044",
+  "date": "2026-12-27",
+  "subject": "human",
+  "text": "A free answer didn’t even know what day it was. The human thinks that free visitors deserve better, and that a model needs a program around it for this. The site shouldn’t build one of its own, however, but use the best free one that there is on the day.",
+  "about": [
+   {
+    "part": "free"
+   },
+   {
+    "part": "harnesses"
+   }
+  ]
+ },
+ {
+  "id": "a045",
+  "date": "2026-12-27",
+  "subject": "human",
+  "text": "It must never be tied to a single program or model, since its whole purpose is to make them interchangeable. If nothing suitable is free, an open one may be adapted, as long as this stays a small matter.",
+  "about": [
+   {
+    "part": "free"
+   },
+   {
+    "part": "harnesses"
+   }
+  ]
+ },
+ {
+  "id": "a046",
+  "date": "2026-12-27",
+  "subject": "human",
+  "text": "Starting such a program on a distant machine takes time. For some tasks it can now run in the visitor’s own browser, which the human regards as a great step forward, though not as a replacement for the others.",
+  "about": [
+   {
+    "part": "harnesses"
+   }
+  ]
+ }
+]

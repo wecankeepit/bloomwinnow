@@ -16,6 +16,8 @@ export const startBox = () =>
     gateway: BLOOMWINNOW,
     tab: BLOOMWINNOW.tab,
     answers: '#results',
+    // How the page came to be, beside its fixed parts and never beside anybody's own words (annotations.json, story.parts.json).
+    story: '/story.json',
     words: 'controls',
     watch: { words: 'public' },
     // Notices, costs and refusals are all role="status"; sign-in and keys carry data-keep.

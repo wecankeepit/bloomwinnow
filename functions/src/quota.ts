@@ -1,6 +1,7 @@
 /**
  * Daily run quota per uid (run contract §3), counted in users/{uid}.quota.{yyyy-mm-dd} (UTC).
  *   anonymous: 5/day · signed in without an OpenRouter key: 40/day · own key: unlimited (still counted)
+ * Runs wholly on the person's own keys or subscriptions (tier 'own-key') are counted apart, in users/{uid}.quotaOwn.{day}, so they use up none of the day's free runs.
  */
 import { FieldValue, type Firestore } from 'firebase-admin/firestore'
 import { HttpsError } from 'firebase-functions/v2/https'
@@ -40,12 +41,13 @@ export async function takeRun(db: Firestore, uid: string, tier: Tier, hermes = f
   const limit = Math.max(LIMITS[tier], raised ?? 0)
   const day = today()
   const ref = db.doc(`users/${uid}`)
+  const field = tier === 'own-key' ? 'quotaOwn' : 'quota'
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref)
-    const used = Number((snap.get('quota') as Record<string, number> | undefined)?.[day] ?? 0)
+    const used = Number((snap.get(field) as Record<string, number> | undefined)?.[day] ?? 0)
     if (used >= limit) throw new HttpsError('resource-exhausted', overQuota(tier, hermes, limit), { kind: 'visitor_runs' })
     // Merge keeps other days; old days are left in place (a few bytes each).
-    tx.set(ref, { quota: { [day]: FieldValue.increment(1) } }, { merge: true })
+    tx.set(ref, { [field]: { [day]: FieldValue.increment(1) } }, { merge: true })
     return used + 1
   })
 }

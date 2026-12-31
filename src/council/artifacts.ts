@@ -200,3 +200,6 @@ export function notCarriedText(artifacts: Pick<Artifact, 'lost' | 'kind'>[] | un
   const parts = [count('image', 'image', 'images'), count('binary', 'file', 'files'), other ? `${other} other file${other === 1 ? '' : 's'}` : ''].filter(Boolean)
   return `the site also made ${parts.join(' and ')} that could not be brought back`
 }
+
+/** Shown in place under an answer: a picture, a sound or a film (an SVG that is small enough to load by itself is a picture). */
+export const inPlace = (a: Artifact) => !a.lost && !a.invalid && (a.kind === 'image' || a.kind === 'audio' || a.kind === 'video' || (renderable(a) === 'svg' && (a.text != null || a.bytes <= SVG_AUTOLOAD_BYTES)))

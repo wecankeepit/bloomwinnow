@@ -1,0 +1,21 @@
+{
+  "parts": {
+    "motto": { "at": "[data-story=\"motto\"]", "side": "after", "name": "bloomwinnow", "whole": true, "corner": false },
+    "prompt-box": { "at": "wikiware-box .spot", "side": "after", "name": "the box at the foot of the page", "control": true, "corner": false },
+    "panels": { "at": "#root:has([data-story=\"motto\"]):not(:has([aria-label=\"close history\"], [aria-label=\"close models\"])) button[aria-label=\"close all panels\"]", "name": "the panels" },
+    "prompt": { "at": "[data-story=\"prompt\"]", "side": "after", "name": "the prompt field" },
+    "files": { "name": "the files" },
+    "history": { "at": "[data-story=\"history\"]", "side": "after", "name": "the history" },
+    "seats": { "at": "[data-story=\"seats\"]", "name": "the members of the council" },
+    "slider": { "at": "[data-story=\"slider\"]", "side": "after", "name": "the slider" },
+    "logo": { "name": "the name" },
+    "keys": { "name": "the keys" },
+    "answers": { "name": "the answers" },
+    "grades": { "name": "the grades" },
+    "final": { "name": "the final answer" },
+    "harnesses": { "name": "the programs" },
+    "free": { "name": "the free models" },
+    "api": { "name": "the way in for programs" },
+    "cost": { "name": "what it costs" }
+  }
+}

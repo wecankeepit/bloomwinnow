@@ -58,10 +58,41 @@ export function planOf(pairs: readonly Pair[], ticket: string | undefined): Plan
   return { harness, models: open.filter((p) => p.harness === harness.adapter.id).map((p) => (p.place === 'kilo' ? { at: KILO, model: p.model, name: p.name } : { at: `${WORK}/chat`, model: p.model, name: p.name, ticket: ticket! })) }
 }
 
+/** The last ranking this browser got for each job, for when bloomwinnow can't be reached. A model in it that is gone is only passed over. */
+const KEPT = 'bw-plan'
+const KEPT_MS = 7 * 86_400_000
+/** The slowest answer of three days took 5.8 seconds. */
+const PLAN_MS = 10_000
+
+export async function readPairs(job: Job, { send = fetch, wait = 1000, now = Date.now() }: { send?: typeof fetch; wait?: number; now?: number } = {}): Promise<Pair[]> {
+  let fault: unknown
+  for (const again of [true, false]) {
+    try {
+      const r = await send(`${WORK}/plan?job=${job}&harnesses=${BROWSER_HARNESSES.map((h) => h.adapter.id).join()}`, { signal: AbortSignal.timeout(PLAN_MS) })
+      if (!r.ok) throw new Error(`bloomwinnow did not say which AI to use (${r.status})`)
+      const { pairs } = (await r.json()) as { pairs: Pair[] }
+      try {
+        localStorage.setItem(`${KEPT}-${job}`, JSON.stringify({ at: now, pairs }))
+      } catch {
+        /* a browser that keeps nothing */
+      }
+      return pairs
+    } catch (e) {
+      fault = e
+      if (again) await new Promise((go) => setTimeout(go, wait))
+    }
+  }
+  try {
+    const kept = JSON.parse(localStorage.getItem(`${KEPT}-${job}`) ?? '{}') as { at?: number; pairs?: Pair[] }
+    if (Array.isArray(kept.pairs) && now - (kept.at ?? 0) < KEPT_MS) return kept.pairs
+  } catch {
+    /* none */
+  }
+  throw fault
+}
+
 export async function readPlan(job: Job, ticket: string | undefined): Promise<Plan | undefined> {
-  const r = await fetch(`${WORK}/plan?job=${job}&harnesses=${BROWSER_HARNESSES.map((h) => h.adapter.id).join()}`)
-  if (!r.ok) throw new Error(`bloomwinnow did not say which AI to use (${r.status})`)
-  const plan = planOf(((await r.json()) as { pairs: Pair[] }).pairs, ticket)
+  const plan = planOf(await readPairs(job), ticket)
   return plan && { ...plan, models: spentLast(plan.models) }
 }
 

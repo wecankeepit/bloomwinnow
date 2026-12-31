@@ -34,7 +34,12 @@ import { siteOwnToolsOn } from './clientsites.js'
 import { SURFACE_OF, channelPlans, frontAskOf, simpleCouncil, simpleView, waitingOf, type FrontAsk, type NotCounted, type Waiting } from './simpleask.js'
 import { deleteHeld, deleteRun, keepDeps, type KeepDeps } from './keepdelete.js'
 import { keepMarkerPath } from './keepruns.js'
-import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, GENERAL_ASK, PICTURE, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
+import { ASK_AUDIO, ASK_IMAGES, ASK_KEEP, ASK_NO_TOOLS, ASK_VIDEO, FRONT_DOOR, KEEP_GONE_LINE, GENERAL_ASK, MAKE, MAKE_SUB, PICTURE, SPEAK, NOT_CONFIRMED_WHY, allowanceConfirmed, restrictPlans, asksNoSpend, firstLine, firstSpendLine, frontProblem, schemaPrompt, spendOrder, vendorOf, type Privacy } from './frontdoor.js'
+import { makeAskOf, isMakeBody } from './makeask.js'
+import { makeDeps, readMake, startMake, viewOf, type MakeDeps } from './makejob.js'
+import { NO_SUB_SPEECH, isSpeakBody, speakAskOf } from './speak.js'
+import { listVoices, readSpeak, speakDeps, startSpeak, type SpeakDeps } from './speakjob.js'
+import { isPlanMakeBody, isPlanMakeRun, planMakeAskOf, planMakePrompt, planMakeSeatAt, planMakeView, planVideoOf, type PlanMakeAsk } from './planmake.js'
 import { PICTURE_WORDS, isPictureBody, isPictureRun, pictureAskOf, pictureOf, pictureOrder, pictureSeatAt, pictureSites, pictureView, type PictureSeat } from './picture.js'
 import { ImagesError, fetchImages, filesNotTaken, imagesProblem, needOf, noPlanTakesLine, type FetchedImage, type FileFacts, type ImageFetch, type ImageNeed } from './askimages.js'
 import { storageBlobs, type Blobs } from './artifacts.js'
@@ -739,6 +744,16 @@ export interface ApiDeps {
   audio?: boolean
   /** §15.22 GENERAL_ASK (tests pass their own): POST /v1/ask takes `need`. */
   general?: boolean
+  /** §15.25 MAKE (tests pass their own): POST /v1/ask takes need.out video with a maker, and GET /v1/ask/make/{id} reads its job. */
+  make?: boolean
+  /** §15.25 the make job's parts (tests pass stubs: the provider's fetch, the store, the keys, the blobs). */
+  makeDeps?: (db: Firestore) => MakeDeps
+  /** §15.29 MAKE_SUB (tests pass their own): POST /v1/ask takes need.out video with a plan/ maker. */
+  makeSub?: boolean
+  /** §15.26 SPEAK (tests pass their own): POST /v1/ask takes need.out audio, and GET /v1/voices and /v1/ask/speech/{id} answer. */
+  speak?: boolean
+  /** §15.26 the speech job's parts (tests pass stubs). */
+  speakDeps?: (db: Firestore) => SpeakDeps
   /** §15.27 PICTURE (tests pass their own): POST /v1/ask takes need.out image. */
   picture?: boolean
   /** §15.27 the start of a picture's run, and the store its file is read from (tests pass their own). */
@@ -845,11 +860,19 @@ async function handle(req: { method: string; path: string; route: string; header
     const view = await readAudio((d.videoDeps ?? videoDeps)(db), uid, route.id, holdFor(wait, p, d))
     return { status: 200, body: view.need ? audioGeneral(view) : view }
   }
+  if (route.name === 'voices') return { status: 200, body: await listVoices((d.speakDeps ?? speakDeps)(db), who) }
+  if (route.name === 'askSpeech') return { status: 200, body: await readSpeak((d.speakDeps ?? speakDeps)(db), uid, route.id, holdFor(waitSeconds(req.query.wait, holdCap(p)), p, d)) }
+  if (route.name === 'askMake') return { status: 200, body: await readMake((d.makeDeps ?? makeDeps)(db), uid, route.id) }
   if (route.name === 'ask') {
     // §15.18 the simple ask: refused before anything is read when an input is wrong.
     const front = d.front ?? FRONT_DOOR
+    // §15.29 a video on a subscription: a maker that begins with plan/. While MAKE_SUB is off it is read as any other make, which refuses the name as it always did.
+    if (front && (d.makeSub ?? MAKE_SUB) && isPlanMakeBody(req.body)) return planMakeAsk(db, who, req, d, p)
+    // §15.25 a make: need.out video with a maker. While MAKE is off this line is not reached and the ask is read by the general ask, which refuses it as it always did.
+    if (front && (d.make ?? MAKE) && isMakeBody(req.body)) return makeAsk(db, who, req, d)
     // §15.22 the general ask: `need` is the whole ask. While GENERAL_ASK is off this line is not reached and `need` is an unknown field, refused by name below.
-    // §15.27 a picture: while its switch is off the ask is read by the general ask, which refuses it.
+    // §15.26, §15.27 a text read aloud, or a picture: while its switch is off the ask is read by the general ask, which refuses it as it always did.
+    if (front && (d.speak ?? SPEAK) && isSpeakBody(req.body)) return speakAsk(db, who, req, d, p)
     if (front && (d.picture ?? PICTURE) && isPictureBody(req.body)) return pictureAsk(db, who, req, d, p)
     if (front && (d.general ?? GENERAL_ASK) && req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.hasOwn(req.body, 'need')) return generalAsk(db, who, req, d, p, front)
     // §15.20 kind video: a direct, paid Google call on the account's own key, as a job (not a council run).
@@ -947,6 +970,33 @@ async function textAsk(db: Firestore, who: ApiCaller, req: { body: unknown; quer
   return { status: wait ? 200 : 202, body: shape(simpleView(await d.readRun(db, uid, cid, tid, true))) }
 }
 
+/**
+ * §15.25 POST /v1/ask with need.out video and a maker: read (every refusal in words), measured (200, free, nothing started) or written as a job with its
+ * reservation and sent once. 202 while the job is open, 200 once it has ended; the same requestId is the same job (`again`).
+ */
+async function makeAsk(db: Firestore, who: ApiCaller, req: { body: unknown }, d: ApiDeps): Promise<Answer> {
+  const ask = makeAskOf(req.body, 'POST /v1/ask')
+  if ('refuse' in ask) throw new HttpsError('invalid-argument', ask.refuse)
+  const got = await startMake((d.makeDeps ?? makeDeps)(db), who, ask)
+  if ('measure' in got) return { status: 200, body: got.measure }
+  const view = viewOf(got.id, got.job)
+  return { status: view.finished === true ? 200 : 202, body: got.again ? { ...view, again: true } : view }
+}
+
+/**
+ * §15.26 POST /v1/ask with need.out audio: refused in words (with `reason: "no_sub_speech"` when no voice is named), or written as a job the trigger runs. Held up to SPEAK_WAIT_S unless the
+ * caller names its own `wait`, since most texts are read in well under that: 200 with the audio once done, else 202 with where to read it.
+ */
+export const SPEAK_WAIT_S = 40
+async function speakAsk(db: Firestore, who: ApiCaller, req: { body: unknown; query: Record<string, unknown> }, d: ApiDeps, p: Progress): Promise<Answer> {
+  const ask = speakAskOf(req.body, 'POST /v1/ask')
+  if ('refuse' in ask) throw new HttpsError('invalid-argument', ask.refuse, ask.reason ? { reason: ask.reason } : undefined)
+  const sd = (d.speakDeps ?? speakDeps)(db)
+  const got = await startSpeak(sd, who, ask)
+  const view = await readSpeak(sd, who.uid, got.id, holdFor(waitSeconds((req.body as { wait?: unknown }).wait ?? req.query.wait ?? SPEAK_WAIT_S, holdCap(p)), p, d))
+  return { status: view.finished === true ? 200 : 202, body: got.again ? { ...view, again: true } : view }
+}
+
 /** §15.27 the start of a picture's run: the first site, in the order, that can draw now; none, and the ask is refused with each site's reason (503 when only for a while). */
 export async function startPicture(db: Firestore, who: ApiCaller, ask: { prompt: string; requestId?: string }, order: readonly Sub[], d: StartDeps, starting: () => void): Promise<{ cid: string; tid: string }> {
   const { uid } = who
@@ -1009,11 +1059,55 @@ async function pictureAsk(db: Firestore, who: ApiCaller, req: { body: unknown; q
   return { status: v.finished === true ? 200 : 202, body: got.again ? { ...body, again: true } : body }
 }
 
-/** §15.27 a run read by GET /v1/ask: a picture's with a link to its file (the object's own read address, made when it has none, good while the file is kept), any other as readShape has it. */
+/** §15.29 the start of a video on a subscription: the one maker named, on its own surface, or a refusal in words (503 when only for a while). Never another maker. */
+export async function startPlanMake(db: Firestore, who: ApiCaller, ask: PlanMakeAsk, d: StartDeps, starting: () => void, programs: boolean = PROGRAM_SEATS): Promise<{ cid: string; tid: string }> {
+  const { uid } = who
+  const { maker } = ask
+  const whole = await bridgeProblem(db, uid, false, Date.now(), [])
+  if (whole) throw new HttpsError('failed-precondition', whole)
+  const [stored, hb] = await Promise.all([readCatalogs(dbReader(db), uid), readHeartbeat(dbReader(db), uid)])
+  const cat = stored.map((x) => asCatalog(x.data, x.id)).find((x) => x?.site === maker.site)
+  if (!cat) throw new HttpsError('failed-precondition', `${maker.id} cannot make a video now: your bridge publishes no ${maker.site}`)
+  let waiting: Waiting | undefined
+  const skip = subsSkip(db, uid, { programs, alone: true, later: false, heartbeat: (c) => (waiting = waitingOf(hb, c, Date.now(), { front: true })), front: { hb }, full: (_c, until) => (waiting = { kind: 'allowance', until }) })
+  const s = planMakeSeatAt(cat, maker)
+  const why = 'refuse' in s ? s.refuse : await skip({ ...s.seat, role: 'council', color: '' } as Peer, cat)
+  if ('refuse' in s || why) {
+    const line = `${maker.id} cannot make a video now: ${(why ?? '').slice(0, 300)}`
+    if (waiting) throw new HttpsError('unavailable', line, { reason: waiting.kind === 'allowance' ? 'allowance' : 'down', ...(waiting.kind === 'allowance' && waiting.until ? { until: waiting.until } : {}) })
+    throw new HttpsError('failed-precondition', line)
+  }
+  const meta = { kind: 'make', maker: maker.id, channel: maker.how === 'tool' ? 'web' : 'cli', sub: maker.sub, spend: 'on_sub_only', requestId: ask.requestId }
+  await markInteractive(db, uid).catch(() => {})
+  return startRun(db, who, { prompt: planMakePrompt(ask), council: { peers: [s.seat] } }, d, starting, { ask: meta })
+}
+
+/** §15.29 POST /v1/ask with need.out video and a plan/ maker: one run of one seat. 202 with where to read it, or 200 when `wait` saw it finish. */
+async function planMakeAsk(db: Firestore, who: ApiCaller, req: { body: unknown; query: Record<string, unknown> }, d: ApiDeps, p: Progress): Promise<Answer> {
+  const { uid } = who
+  const ask = planMakeAskOf(req.body, 'POST /v1/ask')
+  if ('refuse' in ask) throw new HttpsError('invalid-argument', ask.refuse)
+  const wait = waitSeconds((req.body as { wait?: unknown }).wait ?? req.query.wait, holdCap(p))
+  const got = await frontStart(db, who, { requestId: ask.requestId } as FrontAsk, () => startPlanMake(db, who, ask, d, () => (p.starting = true)), true, d.warn)
+  if ('held' in got) return { status: 202, body: got.held }
+  const { cid, tid } = got.run
+  p.starting = false
+  p.run = { uid, cid, tid, status: 'queued' }
+  if (p.late) d.warn('api: a run started after the request had been answered at its deadline', { key: shortId(who.id), cid, tid })
+  const hold = holdFor(wait, p, d)
+  if (hold) await d.waitFor(db, cid, tid, hold, (s) => (p.run!.status = s))
+  const v = await d.readRun(db, uid, cid, tid, false)
+  const body = await askShape(v, d)
+  return { status: v.finished === true ? 200 : 202, body: got.again ? { ...body, again: true } : body }
+}
+
+/** §15.27, §15.29 a run read by GET /v1/ask: a picture's or a video's with a link to its file (the object's own read address, made when it has none, good while the file is kept), any other as readShape has it. */
 async function askShape(v: Record<string, unknown>, d: Pick<ApiDeps, 'blobs'>): Promise<Record<string, unknown>> {
-  if (!isPictureRun(v)) return readShape(v)
-  const file = v.finished === true ? pictureOf(v) : undefined
-  if (!file) return pictureView(v, undefined)
+  const film = isPlanMakeRun(v)
+  if (!film && !isPictureRun(v)) return readShape(v)
+  const view = film ? planMakeView : pictureView
+  const file = v.finished === true ? (film ? planVideoOf(v) : pictureOf(v)) : undefined
+  if (!file) return view(v, undefined)
   const blobs = d.blobs ?? storageBlobs()
   let link: { url: string } | 'gone' | undefined
   try {
@@ -1025,7 +1119,7 @@ async function askShape(v: Record<string, unknown>, d: Pick<ApiDeps, 'blobs'>): 
   } catch {
     link = undefined
   }
-  return pictureView(v, link)
+  return view(v, link)
 }
 
 /**
@@ -1159,13 +1253,15 @@ export function waitOfError(err: HttpsError): { reason?: 'allowance' | 'down'; u
   return { reason: d.reason, ...(typeof d.until === 'string' && d.until ? { until: d.until } : {}) }
 }
 
+/** §15.26 the one refusal of a speech ask a caller branches on: no voice was named, and no subscription gives speech. */
+const noSpeechOf = (err: HttpsError): { reason?: typeof NO_SUB_SPEECH } => ((err.details as { reason?: unknown } | undefined)?.reason === NO_SUB_SPEECH ? { reason: NO_SUB_SPEECH } : {})
 
 /** §15.10 the OpenAI-compatible paths answer in OpenAI's error shape (with our code). */
 const openaiPath = (p: Progress) => p.route?.name === 'chat' || p.route?.name === 'models'
 
 function failed(err: unknown, path: string, p: Progress): Answer {
   const run = p.route?.name === 'chat' && p.run ? { headers: { 'x-bloomwinnow-run': `${p.run.cid}/${p.run.tid}` } } : {}
-  if (err instanceof HttpsError) return { status: err.httpErrorCode.status, body: openaiPath(p) ? oaError(err.httpErrorCode.status, err.message, err.code).body : { error: { code: err.code, message: err.message, ...waitOfError(err) } }, ...run }
+  if (err instanceof HttpsError) return { status: err.httpErrorCode.status, body: openaiPath(p) ? oaError(err.httpErrorCode.status, err.message, err.code).body : { error: { code: err.code, message: err.message, ...waitOfError(err), ...noSpeechOf(err) } }, ...run }
   logger.error('api failed', { path, key: p.who ? shortId(p.who.id) : undefined, error: String((err as Error)?.stack ?? err) })
   return { status: 500, body: openaiPath(p) ? oaError(500, 'something went wrong on our side', 'internal').body : { error: { code: 'internal', message: 'something went wrong on our side' } }, ...run }
 }

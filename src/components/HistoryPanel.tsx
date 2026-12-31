@@ -51,9 +51,9 @@ export function HistoryPanel({
         <div className="px-1 text-xs text-muted-foreground">history is off while a fixture is shown</div>
       ) : (
         <>
-          <div className="mt-2 px-1 text-[11px] tracking-wide text-muted-foreground uppercase">history</div>
+          <div data-story="history" className="mt-2 px-1 text-[11px] tracking-wide text-muted-foreground uppercase">history</div>
           {error && (
-            <div className={`px-1 text-xs ${error === HISTORY_NOT_READY ? 'text-muted-foreground' : 'text-red-500'}`}>
+            <div className={`px-1 text-xs ${error === HISTORY_NOT_READY ? 'text-muted-foreground' : 'text-foreground'}`}>
               {error === HISTORY_NOT_READY ? error : `could not load the history: ${error}`}
             </div>
           )}
@@ -75,12 +75,12 @@ export function HistoryPanel({
                     <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                       {whenText(r.updatedAt, now)}
                       {mark === 'parked' && (
-                        <span className="flex items-center gap-0.5 text-violet-500" title="its latest turn is parked, waiting on the bridge">
+                        <span className="flex items-center gap-0.5 text-muted-foreground" title="its latest turn is parked, waiting on the bridge">
                           · <Hourglass size={10} /> parked
                         </span>
                       )}
                       {mark === 'running' && (
-                        <span className="text-sky-500" title="its latest turn is still running">
+                        <span className="text-muted-foreground" title="its latest turn is still running">
                           · running
                         </span>
                       )}

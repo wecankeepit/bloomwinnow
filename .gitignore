@@ -12,3 +12,5 @@ functions/lib
 .harnesses-seen.json
 functions/.proof-lib
 .claude/worktrees/
+# made from annotations.json by npm run story
+public/story.json

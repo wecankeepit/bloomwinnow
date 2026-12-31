@@ -263,7 +263,7 @@ export function ModelPicker({ anchor, peer, deps, onClose }: Base) {
           onClose()
         }}
       />
-      {route?.provider && deps.providerErrors?.[route.provider] && <div className="mt-2 text-xs text-red-500">{deps.providerErrors[route.provider]}</div>}
+      {route?.provider && deps.providerErrors?.[route.provider] && <div className="mt-2 text-xs text-foreground">{deps.providerErrors[route.provider]}</div>}
       {route?.provider && (
         <button type="button" onClick={() => void loadProviderModels(route.provider!, true)} className="mt-2 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           refresh this provider's list
@@ -360,7 +360,7 @@ function AddKey({ kind, deps }: { kind: SecretKind; deps: PickerDeps }) {
       ) : (
         <span className="text-muted-foreground">{keyMissing(kind, SECRET_LABEL[kind])}</span>
       )}
-      {flow?.status.state === 'error' && <span className="basis-full text-xs text-red-500">{flow.status.message}</span>}
+      {flow?.status.state === 'error' && <span className="basis-full text-xs text-foreground">{flow.status.message}</span>}
     </div>
   )
 }

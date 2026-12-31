@@ -1,6 +1,7 @@
 import { useRef } from 'react'
-import { ChevronDown, KeyRound, X } from 'lucide-react'
-import { chipModelLabel, collapsedLabel, expandedPath, inkFor, shownModel, ZEBRA, type Evaluation, type Peer } from '../council/council'
+import { AlertTriangle, ChevronDown, KeyRound, X } from 'lucide-react'
+import { chipModelLabel, expandedPath, inkFor, shownModel, ZEBRA, type Evaluation, type Peer } from '../council/council'
+import { chipName } from '../council/story'
 import { mediaOut } from '../council/artifacts'
 import { findModel, textOnlySeat } from '../council/catalog'
 import { CATEGORY_LABEL, categoryOf } from '../council/media'
@@ -76,11 +77,11 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
   const own = !!thinks?.own
   const needsStop = bridge && ladder && efforts.length > 0 && !(peer.effort && efforts.includes(peer.effort))
   const modelText = chipModelLabel(peer) ?? 'choose a model'
-  // §13.9 / §13.3: the draft's files this seat cannot see; in the compact view the model control turns amber and says so in its title.
+  // §13.9 / §13.3: the draft's files this seat cannot see; in the compact view the model control shows a small warning sign and says so in its title.
   const fileNote = [unseen, pages].filter(Boolean).join('\n')
 
   return (
-    <div className={`flex items-center gap-1 rounded-md bg-muted px-1.5 text-xs ${verbose ? 'min-h-7 min-w-0 max-w-full flex-wrap py-0.5' : 'h-7 shrink-0'}`}>
+    <div className={`flex items-center gap-1 rounded-md bg-muted px-1.5 text-xs ${verbose ? 'min-h-8 min-w-0 max-w-full flex-wrap py-0.5' : 'h-8 max-w-full'}`}>
       {peer.role === 'secretary' && <span className="text-[10px] text-muted-foreground">secretary</span>}
       {/* The harness dropdown: the harness as a colored label (colored once the seat is ready); double-click for the full view. */}
       <button
@@ -90,15 +91,15 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
         onDoubleClick={(e) => { e.preventDefault(); onToggleVerbose() }}
         aria-label="choose harness"
         title={`${title}\ndouble-click for the full view`}
-        className={`flex items-center gap-0.5 rounded ${which === 'harness' ? 'ring-1 ring-foreground/40' : ''}`}
+        className={`flex items-center gap-0.5 rounded ${verbose ? '' : 'shrink-0'} ${which === 'harness' ? 'ring-1 ring-foreground/40' : ''}`}
       >
         <span
           style={labelStyle}
-          className={`flex select-none items-center gap-1 break-all rounded px-1.5 py-0.5 text-left font-mono text-[13px] font-medium ${
+          className={`flex select-none items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[13px] leading-5 font-semibold ${verbose ? 'break-all' : 'whitespace-nowrap'} ${
             ready ? '' : 'border border-border/60 text-muted-foreground'
           }`}
         >
-          {verbose ? expandedPath(peer) : collapsedLabel(peer, deps.catalog)}
+          {verbose ? expandedPath(peer) : chipName(peer, deps.catalog)}
           {evaluation.status === 'locked' && <KeyRound size={12} className="opacity-80" />}
         </span>
         <ChevronDown size={13} className="text-muted-foreground" />
@@ -110,13 +111,15 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
         onClick={() => onOpen(which === 'model' ? null : 'model')}
         aria-label="choose model"
         title={[peer.model ? `model: ${shownModel(peer.model)}` : 'model', own ? `its own ${effortName.toLowerCase()}, ${peer.effort}, overrides the turn's thinking level` : '', needsStop ? `${chooseStopText(mode)} in the full view` : '', fileNote].filter(Boolean).join('\n')}
-        className={`flex items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[11px] hover:bg-background/60 ${which === 'model' ? 'bg-background/60 text-foreground' : ''} ${
-          needsStop || (fileNote && !verbose) ? 'text-amber-600 dark:text-amber-400' : peer.model ? 'text-foreground' : 'text-muted-foreground'
+        className={`flex min-w-0 items-center gap-0.5 rounded px-1 py-0.5 text-[13px] hover:bg-background/60 ${which === 'model' ? 'bg-background/60 text-foreground' : ''} ${
+          peer.model ? 'text-foreground' : 'text-muted-foreground'
         }`}
       >
+        {/* It needs a choice, or can't see one of the draft's files: the title says which. */}
+        {(needsStop || (fileNote && !verbose)) && <AlertTriangle size={12} aria-label="needs a look" className="mr-0.5 shrink-0" />}
         <span className="max-w-[16rem] truncate">{modelText}</span>
         {/* A seat whose own effort overrides the turn's thinking level: marked, so a discrepant panel is visible. */}
-        {own && <span aria-label="own effort" className="rounded border border-amber-500/60 px-0.5 text-[9px] leading-none text-amber-600 dark:text-amber-400">own</span>}
+        {own && <span aria-label="own effort" className="rounded border border-foreground/50 px-0.5 text-[9px] leading-none text-foreground">own</span>}
         <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
       </button>
       {verbose && (
@@ -135,7 +138,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
             aria-label="Permissions"
             value={peer.permissions && permissions.includes(peer.permissions) ? peer.permissions : ''}
             onChange={(e) => deps.setPermissions?.(peer.id, e.target.value || undefined)}
-            className={`rounded border bg-transparent px-0.5 py-px text-[10px] ${peer.permissions ? 'border-sky-500/60 text-sky-600 dark:text-sky-400' : 'border-border'}`}
+            className={`rounded border bg-transparent px-0.5 py-px text-[10px] ${peer.permissions ? 'border-foreground/30 text-muted-foreground' : 'border-border'}`}
           >
             <option value="">{PROGRAM_DEFAULT_PERMISSIONS}</option>
             {permissions.map((v) => (
@@ -148,7 +151,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
       )}
       {thinks && (
         // What the turn's thinking level becomes for this seat, as the server decides it.
-        <span role="note" className={`font-mono text-[10px] ${own || needsStop ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>
+        <span role="note" className={`font-mono text-[10px] ${own || needsStop ? 'text-foreground' : 'text-muted-foreground'}`}>
           {thinks.text}
         </span>
       )}
@@ -163,7 +166,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
             aria-label={ladder ? effortName : `own ${effortName.toLowerCase()}, overriding the turn's thinking level`}
             value={peer.effort && efforts.includes(peer.effort) ? peer.effort : ''}
             onChange={(e) => deps.setEffort?.(peer.id, e.target.value || undefined)}
-            className={`rounded border bg-transparent px-0.5 py-px text-[10px] ${own || needsStop ? 'border-amber-500 text-amber-600 dark:text-amber-400' : 'border-border'}`}
+            className={`rounded border bg-transparent px-0.5 py-px text-[10px] ${own || needsStop ? 'border-foreground/50 text-foreground' : 'border-border'}`}
           >
             <option value="" disabled={ladder}>
               {ladder ? chooseStopText(mode) : "the turn's level"}
@@ -182,7 +185,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
           type="button"
           onClick={() => onOpen(which === 'tools' ? null : 'tools')}
           title={`the ${program ? 'program' : 'site'}'s tools for this seat's answer: ${tools.map((t) => `${toolShown(t.label)}${t.why ? ` (${t.why})` : ''}`).join(', ')}`}
-          className={`flex items-center gap-0.5 rounded border px-1 font-mono text-[10px] ${peer.tools?.length ? 'border-sky-500/60 text-sky-600 dark:text-sky-400' : 'border-border text-muted-foreground'} hover:bg-background/60 ${which === 'tools' ? 'bg-background/60' : ''}`}
+          className={`flex items-center gap-0.5 rounded border px-1 font-mono text-[10px] ${peer.tools?.length ? 'border-foreground/30 text-muted-foreground' : 'border-border text-muted-foreground'} hover:bg-background/60 ${which === 'tools' ? 'bg-background/60' : ''}`}
         >
           {toolsText(peer.tools)}
           <ChevronDown size={11} />
@@ -194,7 +197,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
           role="note"
           aria-label={acting.text}
           title={[acting.text, ACTING_HOW, ...ownerAnswersHow()].join('\n')}
-          className={`rounded border px-1 font-mono text-[10px] ${acting.acts && acting.on.length ? 'border-rose-500/60 text-rose-600 dark:text-rose-400' : 'border-dashed border-border text-muted-foreground'}`}
+          className={`rounded border px-1 font-mono text-[10px] ${acting.acts && acting.on.length ? 'border-foreground/50 text-foreground' : 'border-dashed border-border text-muted-foreground'}`}
         >
           {acting.text}
         </span>
@@ -205,12 +208,12 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
         </span>
       )}
       {noPictures && (
-        <span className="rounded border border-dashed border-amber-500/50 px-1 font-mono text-[10px] text-amber-600 dark:text-amber-400" title={`${NO_PICTURES}: the site does not let them out; the answer's text still counts`}>
+        <span className="rounded border border-dashed border-foreground/50 px-1 font-mono text-[10px] text-foreground" title={`${NO_PICTURES}: the site does not let them out; the answer's text still counts`}>
           {NO_PICTURES}
         </span>
       )}
       {generator && judgeLine && (
-        <span role="note" className={`font-mono text-[10px] ${peer.judge && !/shares a lab/.test(judgeLine) ? 'text-muted-foreground' : 'text-amber-600 dark:text-amber-400'}`}>
+        <span role="note" className={`font-mono text-[10px] ${peer.judge && !/shares a lab/.test(judgeLine) ? 'text-muted-foreground' : 'text-foreground'}`}>
           {judgeLine}
         </span>
       )}
@@ -229,7 +232,7 @@ export function PeerChip({ peer, evaluation, open, onOpen, onRemove, deps, verbo
         </span>
       )}
       {unseen && (
-        <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400" title={`${unseen}\nthis seat still answers, told the file is there by a line naming it${/not judge/.test(unseen) ? '; another seat sees every file, so this one does not grade' : ''}${/write/.test(unseen) ? ' and does not write the synthesis' : ''}`}>
+        <span className="font-mono text-[10px] text-foreground" title={`${unseen}\nthis seat still answers, told the file is there by a line naming it${/not judge/.test(unseen) ? '; another seat sees every file, so this one does not grade' : ''}${/write/.test(unseen) ? ' and does not write the synthesis' : ''}`}>
           {unseen}
         </span>
       )}

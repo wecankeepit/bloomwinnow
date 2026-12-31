@@ -6,25 +6,50 @@ import { db, functions } from '../firebase'
 import { normalizeTurn } from '../council/run-view'
 import { NOT_YOURS, cidHash, parseCidHash } from '../council/history'
 import { attachRefusal } from '../council/prompt-files'
+import type { Peer } from '../council/council'
 import type { AttachmentMeta, CouncilSnapshot, RunEvent, RunTurnRequest, RunTurnResult, Turn } from '../council/run-types'
 
 export type EventView = RunEvent & { id: string }
-export type TurnView = Turn & { id: string; events: EventView[] }
+/** `loading`: the turn is here and its calls are still on their way, so what became of its agents is not known yet. */
+export type TurnView = Turn & { id: string; events: EventView[]; loading?: true }
 
 /** A prompt sent but whose turn document has not arrived yet. */
 export interface PendingPrompt {
   prompt: string
   attachments: AttachmentMeta[]
+  /** The agents it was sent to, in the bar's order. */
+  peers: Peer[]
+  /** When it was sent, by this device's clock (ms). */
+  at: number
+  /** How many turns the conversation had then: the next one is this prompt's. */
+  after: number
 }
 
 const FIXTURE_PARAM = import.meta.env.DEV ? new URLSearchParams(location.search).get('fixture') : null
 /** `?fixture=1` replays the full run, `?fixture=single` the one-gradable-answer turn, `?fixture=artifacts` three finished §13 turns. */
 const FIXTURE_VARIANT = FIXTURE_PARAM === 'single' ? 'single' : FIXTURE_PARAM === '1' ? 'full' : null
+/** `?fixture=agents` replays a run of three agents after a finished one, `agents-late`, `agents-stopped` and `agents-next` its variants (src/fixtures/agents.ts). `&speed=20` plays faster, `&at=95000` stands still at that moment (ms after go), `&lag=600` brings the calls that much after their turns, as a slow line does. */
+const AGENTS_FIXTURE = FIXTURE_PARAM === 'agents' || FIXTURE_PARAM === 'agents-late' || FIXTURE_PARAM === 'agents-stopped' || FIXTURE_PARAM === 'agents-next' ? FIXTURE_PARAM : null
+const PARAMS = new URLSearchParams(import.meta.env.DEV ? location.search : '')
+const SPEED = Number(PARAMS.get('speed')) || 1
+const LAG = Number(PARAMS.get('lag')) || 0
+const AT = PARAMS.has('at') ? Number(PARAMS.get('at')) : null
 const ARTIFACTS_FIXTURE = FIXTURE_PARAM === 'artifacts'
-const FIXTURE = FIXTURE_VARIANT != null || ARTIFACTS_FIXTURE
+const FIXTURE = FIXTURE_VARIANT != null || AGENTS_FIXTURE != null || ARTIFACTS_FIXTURE
 // Folds to null in production builds, so the fixture module is not bundled there.
-const loadFixture = import.meta.env.DEV ? () => import('../fixtures/turn') : null
-type FixtureModule = typeof import('../fixtures/turn')
+type Played = { duration: number; at: (ms: number, wall: number) => { id: string; turn: Turn; events: EventView[] }[] }
+const loadFixture = import.meta.env.DEV
+  ? async (): Promise<Played> => {
+      if (AGENTS_FIXTURE) {
+        const [m, store] = await Promise.all([import('../fixtures/agents'), import('./useArtifactUrl')])
+        store.registerLocalArtifacts(m.AGENT_BLOBS)
+        return { duration: m.agentsDuration(AGENTS_FIXTURE), at: (ms, wall) => m.agentsAt(ms, wall, AGENTS_FIXTURE!) }
+      }
+      const m = await import('../fixtures/turn')
+      const v = FIXTURE_VARIANT ?? 'full'
+      return { duration: m.fixtureDuration(v), at: (ms, wall) => [{ id: m.FIXTURE_TID, ...m.fixtureAt(ms, wall, v) }] }
+    }
+  : null
 const loadArtifactsFixture = import.meta.env.DEV ? () => Promise.all([import('../fixtures/artifacts'), import('./useArtifactUrl')]) : null
 
 /** Dev only: `?fixture=artifacts` shows three finished turns with artifacts (§13); their bytes are served from memory. */
@@ -47,10 +72,16 @@ function useArtifactsFixture(enabled: boolean) {
 
 /** Dev only: `?fixture=1|single` replays a fixture turn instead of reading Firestore. */
 function useFixture(enabled: boolean) {
-  const [mod, setMod] = useState<FixtureModule | null>(null)
+  const [mod, setMod] = useState<Played | null>(null)
   const [start, setStart] = useState(() => performance.now())
   const [wall, setWall] = useState(() => Date.now())
   const [now, setNow] = useState(start)
+  const [lagging, setLagging] = useState(LAG > 0)
+  useEffect(() => {
+    if (!mod || !LAG) return
+    const id = setTimeout(() => setLagging(false), LAG)
+    return () => clearTimeout(id)
+  }, [mod])
   useEffect(() => {
     if (!enabled || !loadFixture) return
     let live = true
@@ -58,26 +89,25 @@ function useFixture(enabled: boolean) {
       if (!live) return
       setMod(m)
       setStart(performance.now())
-      setWall(Date.now())
+      setWall(Date.now() - (AT ?? 0))
     })
     return () => {
       live = false
     }
   }, [enabled])
   useEffect(() => {
-    if (!mod) return
+    if (!mod || AT != null) return
     const id = setInterval(() => {
       const t = performance.now()
       setNow(t)
-      if (t - start > mod.fixtureDuration(FIXTURE_VARIANT ?? 'full')) clearInterval(id)
+      if ((t - start) * SPEED > mod.duration) clearInterval(id)
     }, 100)
     return () => clearInterval(id)
   }, [mod, start])
   const turns = useMemo<TurnView[]>(() => {
     if (!mod) return []
-    const { turn, events } = mod.fixtureAt(Math.max(0, now - start), wall, FIXTURE_VARIANT ?? 'full')
-    return [{ ...normalizeTurn(turn), id: mod.FIXTURE_TID, events }]
-  }, [mod, now, start, wall])
+    return mod.at(AT ?? Math.max(0, now - start) * SPEED, wall).map(({ id, turn, events }) => ({ ...normalizeTurn(turn), id, ...(lagging ? { events: [], loading: true as const } : { events }) }))
+  }, [mod, now, start, wall, lagging])
   const restart = useCallback(() => {
     const t = performance.now()
     setStart(t)
@@ -174,7 +204,7 @@ export function useConversation(uid: string | undefined) {
 
   // The pending bubble goes away once a turn with that prompt shows up.
   useEffect(() => {
-    if (pending && turns.some((t) => t.prompt === pending.prompt)) setPending(null)
+    if (pending && turns.length > pending.after) setPending(null)
   }, [turns, pending])
 
   const send = useCallback(
@@ -183,11 +213,17 @@ export function useConversation(uid: string | undefined) {
       setError(null)
       setAttachRefused(null)
       setNotice(null)
+      const sent = { prompt, attachments, peers: council.peers, at: Date.now(), after: turns.length }
       if (FIXTURE) {
-        fixture.restart()
+        // As live: the prompt stands alone until its turn is written.
+        setPending(sent)
+        setTimeout(() => {
+          setPending(null)
+          fixture.restart()
+        }, 800)
         return true
       }
-      setPending({ prompt, attachments })
+      setPending(sent)
       try {
         const run = httpsCallable<RunTurnRequest, RunTurnResult>(functions, 'runTurn')
         const res = await run({ ...(cid ? { cid } : {}), prompt, attachments, council, ...(inEurope() ? { region: 'eea' as const } : {}) })
@@ -201,7 +237,7 @@ export function useConversation(uid: string | undefined) {
         return false
       }
     },
-    [cid, fixture],
+    [cid, fixture, turns.length],
   )
 
   /** Stop a running turn, parked turns included (§14.4: the backend finishes a parked one itself). */
@@ -239,7 +275,7 @@ export function useConversation(uid: string | undefined) {
   }, [])
 
   const views = useMemo<TurnView[]>(
-    () => (ARTIFACTS_FIXTURE ? artifactsFixture : FIXTURE ? fixture.turns : turns.map((t) => ({ ...t, events: events[t.id] ?? [] }))),
+    () => (ARTIFACTS_FIXTURE ? artifactsFixture : FIXTURE ? fixture.turns : turns.map((t) => ({ ...t, events: events[t.id] ?? [], ...(events[t.id] ? {} : { loading: true as const }) }))),
     [artifactsFixture, fixture.turns, turns, events],
   )
 

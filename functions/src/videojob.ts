@@ -23,6 +23,8 @@ import { defaultValue } from './keyring.js'
 import { PAYMENTS_PROFILE, keyMissing } from './payg.js'
 import { paidKeyForCall, paymentRecord, sealSecretOpt, sealSecretValue, spendCollection, spendRow, type PaidKey, type PaidKeyDeps, type PaymentRecord, type SpendRow } from './paidkey.js'
 import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR, VIDEO_SUB, VIDEO_YT, schemaCheck } from './frontdoor.js'
+import { monthOf } from './paidcalls.js'
+import { paidSelfOn } from './paidself.js'
 import { asCatalog, isProgram, laneOfSeat, withModes } from './programseats.js'
 import { defaultBucketName, storageBlobs } from './artifacts.js'
 import { TERMINAL, bridgeProblem, closeRequest, enqueue, requestsOf, type SiteCatalog } from './bridgeseats.js'
@@ -286,6 +288,12 @@ export interface VideoStore {
   /** The account's paid-call spend since `sinceMs` (its `spend` rows with step video, and, §15.21, step audio: one monthly limit). */
   spentSince(uid: string, sinceMs: number): Promise<number>
   addSpend(uid: string, id: string, row: SpendRow): Promise<void>
+  /**
+   * §15.30 sets a paid call's budget aside in the month before it is sent (`askMonths/{uid}_{YYYY-MM}` `held`), in ONE transaction with the check: the spend rows plus what other open calls
+   * hold. `release` lets it go when the call's cost is known or it was never sent; a call that may have been billed without a cost stays held. Absent (a test's store): no hold.
+   */
+  hold?(uid: string, id: string, usd: number, limitUsd: number, now: number): Promise<{ ok: boolean; spentUsd: number }>
+  release?(uid: string, id: string, heldAt: number): Promise<void>
 }
 
 const FIELD_DELETE = FieldValue.delete()
@@ -335,6 +343,17 @@ export function firestoreVideoStore(db: Firestore): VideoStore {
     addSpend: async (uid, id, row) => {
       await db.doc(`${spendCollection(uid)}/${id}`).set(row)
     },
+    hold: (uid, id, usd, limitUsd, now) =>
+      db.runTransaction(async (tx) => {
+        const doc = db.doc(`askMonths/${uid}_${monthOf(now)}`)
+        const [cur, rows] = await Promise.all([tx.get(doc), tx.get(db.collection(spendCollection(uid)).where('at', '>=', Timestamp.fromMillis(utcMonthStart(now))))])
+        const held = Object.entries((cur.get('held') as Record<string, unknown> | undefined) ?? {}).reduce((n, [k, v]) => n + (k !== id && typeof v === 'number' ? v : 0), 0)
+        const spentUsd = held + rows.docs.reduce((n, r) => n + (['video', 'audio'].includes(r.get('step') as string) && typeof r.get('costUsd') === 'number' ? (r.get('costUsd') as number) : 0), 0)
+        if (spentUsd + usd > limitUsd) return { ok: false, spentUsd }
+        tx.set(doc, { uid, held: { [id]: usd }, updatedAt: Timestamp.fromMillis(now) }, { merge: true })
+        return { ok: true, spentUsd }
+      }),
+    release: async (uid, id, heldAt) => void (await db.doc(`askMonths/${uid}_${monthOf(heldAt)}`).set({ uid, held: { [id]: FIELD_DELETE } }, { merge: true })),
   }
 }
 
@@ -765,6 +784,18 @@ const done = (j: VideoJob): boolean => !VIDEO_OPEN.includes(j.status)
 /** Keep only what is not the caller's link once it has been used: the url of a file is reduced to its host. */
 const hostOnly = (a: VideoJob['ask']): VideoJob['ask'] => (a.video.source === 'file' ? { ...a, video: { ...a.video, url: `https://${safeText(new URL(a.video.url).hostname, 80)}/…` } } : a)
 
+/** §15.30 holds a paid call's budget in the month just before it is sent; undefined: it may go. */
+export async function holdBudget(d: VideoDeps, uid: string, id: string, usd: number, now: number): Promise<string | undefined> {
+  if (!paidSelfOn() || !d.store.hold) return undefined
+  const h = await d.store.hold(uid, id, usd, VIDEO_MONTH_USD, now)
+  return h.ok ? undefined : `this account's paid spend this month (UTC; video and audio together) is ${videoMoney(h.spentUsd)}, counting calls still running; this call's ${videoMoney(usd)} would pass the monthly limit of ${videoMoney(VIDEO_MONTH_USD)}; nothing was sent`
+}
+/** The other end: only a call that was sent (`startedAt`) holds anything, and it is let go when its cost is known. */
+export async function releaseBudget(d: VideoDeps, uid: string, id: string, heldAt: number | undefined, costKnown: boolean): Promise<void> {
+  if (!paidSelfOn() || !d.store.release || heldAt === undefined || !costKnown) return
+  await d.store.release(uid, id, heldAt).catch((e) => d.warn('month hold not released', { id, ...errorFields(e) }))
+}
+
 async function endJob(d: VideoDeps, id: string, j: VideoJob, patch: Partial<VideoJob>) {
   const now = d.now()
   // §15.20 frames: the sheets kept for the next channel's ask are not needed any more.
@@ -791,6 +822,7 @@ async function endJob(d: VideoDeps, id: string, j: VideoJob, patch: Partial<Vide
   // The call's own time, from the create (a refused job sent nothing, so has none).
   const startedAt = j.startedAt ?? (await d.store.get(id))?.startedAt
   await d.store.patch(id, { ...patch, ask: asked ?? hostOnly(j.ask), finishedAt: now, ...(startedAt !== undefined ? { durationMs: Math.max(0, now - startedAt) } : {}), lease: undefined, pollAt: undefined })
+  await releaseBudget(d, j.uid, id, startedAt, patch.costUsd !== undefined)
 }
 
 /** §15.20 the paid call's own request fields, when the ask named them: a subscription seat watches the file as the site does and applies none. */
@@ -1637,9 +1669,17 @@ async function begin(d: VideoDeps, id: string, j: VideoJob, key: string): Promis
   }
   const payment = paymentRecord(paid)
   // 'creating' is written BEFORE the paid call; a job found in it later is never created again.
-  await d.store.patch(id, { status: 'creating', startedAt: d.now(), measured: m.measured, ...(payment ? { payment } : {}) })
+  const startedAt = d.now()
+  const over = await holdBudget(d, j.uid, id, budget, startedAt)
+  if (over) {
+    await refused(d, id, { ...j, measured: m.measured }, 'month_cap', over, cleanup)
+    return 'refused'
+  }
+  await d.store.patch(id, { status: 'creating', startedAt, measured: m.measured, ...(payment ? { payment } : {}) })
   const made = await googleCreate(paid.key, videoRequests(m.call), d.google)
   if (!made.ok) {
+    // A refusal in words started nothing; a lost or broken answer may have, and stays counted.
+    await releaseBudget(d, j.uid, id, startedAt, !made.transient || made.status === 429)
     if (m.file) await googleDeleteFile(paid.key, m.file.name, d.google)
     await endJob(d, id, { ...j, measured: m.measured }, { status: 'failed', error: `Google refused the call: ${made.message}`, ...(made.refusal ? { refusal: made.refusal, costUsd: 0 } : {}), retryable: !made.refusal && !!made.transient, google: undefined })
     return 'failed'

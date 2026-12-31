@@ -15,7 +15,13 @@ export const ASK_AUDIO = true
 
 export const GENERAL_ASK = true
 
+export const MAKE = true
+
+export const SPEAK: boolean = true
+
 export const PICTURE: boolean = true
+
+export const MAKE_SUB: boolean = true
 
 export const ASK_NO_TOOLS: boolean = false
 

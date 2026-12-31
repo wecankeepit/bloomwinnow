@@ -3,6 +3,7 @@ import { FieldPath, FieldValue, Timestamp, getFirestore, type Firestore } from '
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
 import { refuseBridge } from './bridge.js'
 import { API_ACTING } from './acting.js'
+import { grantsOf } from './paidself.js'
 import { today } from './quota.js'
 
 export const KEY_PREFIX = 'bw_'
@@ -103,6 +104,7 @@ export async function callerOfId(db: Firestore, id: string, now = Date.now()): P
 
 function callerOfSnap(snap: FirebaseFirestore.DocumentSnapshot, id: string, uid: string, now: number): ApiCaller {
   const day = today(new Date(now))
+  const may = grantsOf((f) => snap.get(f) as unknown)
   return {
     uid,
     id,
@@ -112,10 +114,10 @@ function callerOfSnap(snap: FirebaseFirestore.DocumentSnapshot, id: string, uid:
     acting: actingKindsOf(snap.get('acting')),
     actingLimit: actingLimitOf(snap.get('actingLimit')),
     actingUsedToday: usedOn(snap.get('actingUsage'), day),
-    ...(snap.get('decide') === true ? { decide: true as const } : {}),
+    ...(may.decide ? { decide: true as const } : {}),
     ...(snap.get('paid') !== undefined ? { paid: snap.get('paid') as unknown } : {}),
-    ...(snap.get('make') === true ? { make: true as const } : {}),
-    ...(snap.get('speak') === true ? { speak: true as const } : {}),
+    ...(may.make ? { make: true as const } : {}),
+    ...(may.speak ? { speak: true as const } : {}),
   }
 }
 

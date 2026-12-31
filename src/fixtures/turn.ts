@@ -25,7 +25,7 @@ const FREE = { root: 'free', route: '*' }
 const LEGACY_FREE = { root: 'chat@free', route: '*' }
 const LEGACY_OPENROUTER = { root: 'openrouter@free', route: 'openrouter.com' }
 
-const secretary: Peer = { id: 's', role: 'secretary', color: ZEBRA, ...FREE, model: 'z-ai/glm-4.5-air:free' }
+export const secretary: Peer = { id: 's', role: 'secretary', color: ZEBRA, ...FREE, model: 'z-ai/glm-4.5-air:free' }
 /** @free: OpenRouter 429s, Groq serves the same model (§10.3). */
 const p1: Peer = { id: 'p1', role: 'council', color: '#ffe119', ...FREE, model: 'openai/gpt-oss-120b' }
 const p2: Peer = { id: 'p2', role: 'council', color: '#3cb44b', ...FREE, model: 'meta-llama/llama-3.3-70b-instruct:free' }
@@ -211,11 +211,11 @@ const HERMES_TRACE: TraceItem[] = [
 ]
 
 /** An event before seq is assigned: `sent`/`recv` are ms offsets from T0. */
-type Draft = Omit<RunEvent, 'sentAt' | 'receivedAt' | 'seq'> & { id: string; sent: number; recv: number }
-type FixtureEvent = Draft & { seq: number }
+export type Draft = Omit<RunEvent, 'sentAt' | 'receivedAt' | 'seq'> & { id: string; sent: number; recv: number; /** A bridge call: when a computer takes it (it waits its turn until then). */ taken?: number }
+export type FixtureEvent = Draft & { seq: number }
 
 /** seq follows creation order, which in a replay is send order. */
-const sequence = (drafts: Draft[]): FixtureEvent[] =>
+export const sequence = (drafts: Draft[]): FixtureEvent[] =>
   [...drafts].sort((a, b) => a.sent - b.sent).map((d, i) => ({ ...d, seq: i + 1 }))
 
 const SECRETARY_FROM = { role: 'secretary' as const, peerId: 's', label: 'z-ai@free' }
@@ -364,13 +364,14 @@ const SINGLE: FixtureEvent[] = sequence([
 
 export type FixtureVariant = 'full' | 'single'
 
-interface Script {
+export interface Script {
+  prompt?: string
   peers: Peer[]
   level: 1 | 2
   events: FixtureEvent[]
   status: (ms: number) => TurnStatus
   end: number
-  final: Pick<Turn, 'ranking' | 'synthesis' | 'dropped' | 'substitutions'>
+  final: Pick<Turn, 'ranking' | 'synthesis' | 'dropped' | 'substitutions' | 'generating' | 'error' | 'cancelRequested' | 'unjudged'>
 }
 
 const SCRIPTS: Record<FixtureVariant, Script> = {
@@ -414,11 +415,36 @@ export const fixtureDuration = (variant: FixtureVariant) => SCRIPTS[variant].end
 
 /** The fixture turn as Firestore would hold it `ms` after a send at wall-clock `T0`. */
 export function fixtureAt(ms: number, T0: number, variant: FixtureVariant = 'full'): { turn: Turn; events: (RunEvent & { id: string })[] } {
-  const script = SCRIPTS[variant]
+  return replay(SCRIPTS[variant], ms, T0)
+}
+
+/** What the server records as it happens (run.ts recordArrival, drop): a seat once its answer is checked, or is gone. */
+function recordAt(script: Script, ms: number): Pick<Turn, 'arrivals' | 'dropped'> {
+  const settled = (id: string) => Math.max(...script.events.filter((e) => e.id === id || e.parsed?.gate?.forEventId === id).map((e) => e.recv))
+  const gone = (script.final.dropped ?? []).filter((d) => settled(d.eventId) <= ms)
+  const out = new Set([...(script.final.dropped ?? []).map((d) => d.peerId), ...(script.final.generating ?? []).map((g) => g.peerId)])
+  const arrivals = script.peers.flatMap((p) => {
+    const last = script.events.filter((e) => e.step === 'respond' && e.to.peerId === p.id && e.status === 'ok').at(-1)
+    return last && !out.has(p.id) && settled(last.id) <= Math.min(ms, script.end) ? [{ id: p.id, at: settled(last.id) }] : []
+  })
+  return {
+    ...(arrivals.length ? { arrivals: arrivals.sort((a, b) => a.at - b.at).map((a) => a.id) } : {}),
+    ...(gone.length ? { dropped: gone.map((d) => ({ ...d, after: arrivals.filter((a) => a.at < settled(d.eventId)).length })) } : {}),
+  }
+}
+
+/** A script `ms` after its send, as the turn's document and events would stand. */
+export function replay(script: Script, ms: number, T0: number): { turn: Turn; events: (RunEvent & { id: string })[] } {
   const stamp = (at: Stamp) => T0 + (at as number)
-  const events = script.events.filter((e) => e.sent <= ms).sort((a, b) => a.seq - b.seq).map(({ sent, recv, ...e }) => {
+  const events = script.events.filter((e) => e.sent <= ms).sort((a, b) => a.seq - b.seq).map(({ sent, recv, taken, ...e }) => {
     const trace = e.trace?.filter((t) => (t.at as number) <= ms).map((t) => ({ ...t, at: stamp(t.at) }))
-    if (recv <= ms) return { ...e, ...(trace ? { trace } : {}), sentAt: T0 + sent, receivedAt: T0 + recv }
+    const bridge = e.bridge && { ...e.bridge, openedAt: T0 + sent, ...(taken != null && taken <= ms ? { startedAt: T0 + taken } : {}), ...(recv <= ms ? { status: 'done', finishedAt: T0 + recv } : {}) }
+    if (recv <= ms) return { ...e, ...(trace ? { trace } : {}), ...(bridge ? { bridge } : {}), sentAt: T0 + sent, receivedAt: T0 + recv }
+    // A bridge call shows its steps while it runs, and its text only when it is done (§14.3).
+    if (bridge) {
+      const { parsed: _p, error: _x, trace: _s, loops: _n, toolCalls: _m, ...open } = e
+      return { ...open, ...(trace?.length ? { trace } : {}), bridge, sentAt: T0 + sent, status: 'awaiting' as const, response: { text: '' } }
+    }
     const streams = e.status === 'ok' || e.status === 'salvaged'
     const frac = (ms - sent) / (recv - sent)
     const text = streams && e.step !== 'gate' && frac > 0.15 ? e.response.text.slice(0, Math.floor(e.response.text.length * frac)) : ''
@@ -441,14 +467,18 @@ export function fixtureAt(ms: number, T0: number, variant: FixtureVariant = 'ful
     }
   })
   const status = script.status(ms)
-  const done = status === 'done'
+  const done = status === 'done' || status === 'error'
   const turn: Turn = {
     seq: 1,
-    prompt: PROMPT,
+    prompt: script.prompt ?? PROMPT,
     attachments: [],
     council: { secretary, peers: script.peers, stop: 1, grounding: 'off', level: script.level },
     status,
     startedAt: T0,
+    ...recordAt(script, ms),
+    ...(script.final.substitutions ? { substitutions: script.final.substitutions } : {}),
+    // The ranking is written as the synthesis starts (run.ts).
+    ...(status === 'synthesizing' && script.final.ranking ? { ranking: script.final.ranking } : {}),
     ...(done ? { finishedAt: T0 + script.end, ...script.final } : {}),
   }
   return { turn, events }

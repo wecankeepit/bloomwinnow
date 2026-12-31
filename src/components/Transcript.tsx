@@ -1,573 +1,320 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Hourglass, Loader2 } from 'lucide-react'
-import { collapsedLabel, shownModel, shownText, type Peer } from '../council/council'
-import type { Artifact, AttachmentMeta, Dropped, RankEntry, Turn } from '../council/run-types'
-import { fmtBytes, hasOutput, outputCopy } from '../council/artifacts'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, ChevronRight, Loader2 } from 'lucide-react'
+import { shownModel, shownText, type Peer } from '../council/council'
+import type { AttachmentMeta } from '../council/run-types'
+import { hasOutput, outputCopy } from '../council/artifacts'
 import { filesOfTurns, notJudged, partialLines, promptAsides, unreadText, unseenOnCall, unseenText, writerStoodIn, writersFailed, WRITER_REASONS, pagesOnCall, passedOverText, writerPassedOver } from '../council/prompt-files'
-import { costText, fmtDuration, lateSeats, lateState, type LateState } from '../council/late'
+import { costText, fmtDuration, lateSeats } from '../council/late'
 import { bySurrogate, isBrief, judgeLabel, judgeWrote, surrogateOf } from '../council/surrogate'
-import { isRunning, parkedView, type ParkedView } from '../council/parked'
-import { BRIDGE_TIME, isBridgeRoot, thinkingRecorded } from '../council/bridge'
-import { RESEARCH_CANCEL, askedRows, hhmm, researching, researchingText } from '../council/long'
-import { ACTIONS_NOT_SHOWN, COULD_ACT, COULD_ACT_TITLE, MAY_HAVE_ACTED, actionsOf, allowedUnreported, bridgeUnanswered, errorText, couldAct, mayHaveActed, memorySavedLine, noPictureLine, splitText, toolTag } from '../council/bridge-call'
+import { isRunning, parkedView } from '../council/parked'
+import { thinkingRecorded } from '../council/bridge'
+import { askedRows, hhmm, researching, researchingText } from '../council/long'
+import { ACTIONS_NOT_SHOWN, COULD_ACT_TITLE, MAY_HAVE_ACTED, actionsOf, allowedUnreported, couldAct, mayHaveActed, memorySavedLine, noPictureLine, splitText, toolTag } from '../council/bridge-call'
 import { textOnlySeat } from '../council/catalog'
-import { ArtifactList, ArtifactView } from './ArtifactView'
-import { chipStyle, clock, gateFor, gradeGaps, gradeMatrix, ms, outputRoute, peerById, phases, plural, rankText, targetPeers, type OutputRoute } from '../council/run-view'
+import { FileLine, Files } from './Files'
+import { chipStyle, clock, gateFor, gradeGaps, gradeMatrix, ms, outputRoute, peerById, phases, plural, targetPeers, type Matrix } from '../council/run-view'
+import { agentLabel, asksYou, combinedLine, filesToUse, firstSentence, gradedLine, lateNoun, madeLine, placeLate, responsesOf, seatName, span, startingStory, stepRows, stepsLine, storyOf, unfinishedBefore, wallTime, type Item, type Placed, type Story, type Work } from '../council/story'
+import { foldOf, setFold } from '../council/folds'
 import type { EventView, PendingPrompt, TurnView } from '../hooks/useConversation'
 import { FinishAtSite, OwnerAnswers } from './OwnerAnswers'
 import { AuditCard, CopyButton, Expandable, PromptFilesContext } from './AuditCard'
 import { GradeMatrix, type Served } from './GradeMatrix'
+import { ProgressBar, useView } from './ProgressBar'
 import { Prose } from './Prose'
 
-/**
- * A chip for a produced output: the route actually taken for its text (outputRoute), in
- * the seat's colour. Expanded mode shows the whole path; collapsed shows vendor@free.
+/*
+ * The screen after go (run contract §5): the prompt, then everything in the order it happened. What
+ * has joined doesn't move, grow or gain labels; agents at work are one line each, under it. Only an
+ * agent's label is colored.
  */
-const RouteChip = ({ peer, route, verbose }: { peer: Peer | undefined; route: OutputRoute; verbose: boolean }) => (
-  <span
-    className="rounded px-1.5 py-0.5 font-mono text-[12px] font-medium break-all"
-    style={chipStyle(peer)}
-    title={verbose ? `model: ${route.model ?? '?'}` : route.expanded}
-  >
-    {verbose ? route.expanded : route.collapsed}
-  </span>
-)
+
+const Streaming = () => <Loader2 size={13} className="animate-spin text-muted-foreground" />
+
+/** The agent that wrote an answer, in its seat's color: the one colored thing on the page. */
+const AgentLabel = ({ peer, event, verbose }: { peer: Peer | undefined; event?: EventView; verbose: boolean }) => {
+  const route = outputRoute(peer, event)
+  return (
+    <span data-agent className="rounded-md px-1.5 py-0.5 text-[13px] leading-5 font-semibold break-words" style={chipStyle(peer)} title={verbose ? `model: ${route.model ?? '?'}` : route.expanded}>
+      {verbose ? route.expanded : agentLabel(peer, event)}
+    </span>
+  )
+}
+
+const Turning = ({ open }: { open: boolean }) => <ChevronRight size={14} aria-hidden className={`mt-[5px] shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`} />
+
+/** A card's open or folded state: as the reader left it, else as it starts. */
+function useFold(id: string, starts: boolean): [boolean, () => void] {
+  const [open, setOpen] = useState(() => foldOf(id) ?? starts)
+  const toggle = useCallback(() => {
+    setFold(id, !open)
+    setOpen(!open)
+  }, [id, open])
+  return [open, toggle]
+}
+
+/** One gray line that opens to the machinery behind it. */
+function Fold({ line, children }: { line: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mt-2">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex items-start gap-1 text-left text-[13px] leading-5 text-muted-foreground hover:text-foreground">
+        <ChevronRight size={13} aria-hidden className={`mt-1 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+        <span>{line}</span>
+      </button>
+      {open && <div className="mt-2 flex flex-col gap-1.5">{children()}</div>}
+    </div>
+  )
+}
+
+const Gray = ({ children }: { children: ReactNode }) => <div className="mt-1 text-[13px] leading-5 break-words text-muted-foreground">{children}</div>
+
+/**
+ * A row: its triangle, label, what it says and when. In a narrow panel what it says goes under the
+ * label, on one line of its own, and the time of day gives way to how long it took.
+ */
+function Row({ open, onToggle, label, says, whole, at, took, live, children }: { /** What it says is the point of the row: a narrow panel wraps it. */ whole?: boolean; open: boolean; onToggle: () => void; label: ReactNode; says?: string; at?: number; took?: number; /** Still at work: the time runs. */ live?: boolean; children?: ReactNode }) {
+  return (
+    <>
+      <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-2 text-left">
+        <Turning open={open} />
+        <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1">
+          <span className="min-w-0 max-w-full">{label}</span>
+          {says && <span className={`order-last min-w-0 basis-full ${whole ? 'line-clamp-4 break-words' : 'truncate'} text-[15px] leading-6 text-muted-foreground @xl:order-none @xl:flex-1 @xl:basis-0`}>{says}</span>}
+          <span className="ml-auto shrink-0 text-[13px] leading-6 text-muted-foreground tabular-nums">
+            {at != null && <span className="hidden @xl:inline">{wallTime(at)}{took != null ? ' · ' : ''}</span>}
+            {took != null && <span {...(live ? { 'data-clock': true } : {})}>{span(took)}</span>}
+            {at != null && took == null && <span className="@xl:hidden">{wallTime(at)}</span>}
+          </span>
+        </span>
+      </button>
+      {open && children}
+    </>
+  )
+}
 
 /**
  * The prompt: its text, then its files (§13.9). Once the first leg has ingested a file it shows
  * as any artifact does (a lost one says why); until then its name with "reading…", or why it was
  * never read (the turn cancelled first, or ended without it).
  */
-function PromptBubble({ prompt, attachments, turn }: { prompt: string; attachments: AttachmentMeta[]; /** The turn, or 'pending' before it is written. */ turn: Parameters<typeof unreadText>[0] }) {
+function PromptBlock({ prompt, attachments, turn, at, unfinished }: { unfinished: number[]; prompt: string; attachments: AttachmentMeta[]; /** The turn, or 'pending' before it is written. */ turn: Parameters<typeof unreadText>[0]; at?: number }) {
   const unread = unreadText(turn)
   const files = attachments.filter((a) => a.upload || a.artifact)
   // Turns from before §13.9 carry names only.
   const named = attachments.filter((a) => !a.upload && !a.artifact)
   return (
-    <>
-      {(prompt || named.length > 0) && (
-        <div className="max-w-full self-start rounded-2xl bg-foreground px-5 py-3 text-background">
-          {prompt && <div className="whitespace-pre-wrap break-words">{prompt}</div>}
-          {named.length > 0 && <div className="mt-1 text-xs opacity-70">{named.map((a) => a.name).join(' · ')}</div>}
-        </div>
-      )}
+    <div className="flex flex-col gap-2 border-b border-border pb-5">
+      <div className="flex flex-wrap items-start justify-end gap-x-3">
+        <div className="min-w-0 flex-1 basis-56 text-[17px] leading-7 break-words whitespace-pre-wrap select-text">{prompt}</div>
+        {at != null && <span className="shrink-0 text-[13px] leading-7 text-muted-foreground tabular-nums">{wallTime(at)}</span>}
+      </div>
+      {unfinished.length > 0 && <Gray>Sent before {unfinished.length > 2 ? `${unfinished.length} earlier prompts` : unfinished.map((n) => `P${n}`).join(' and ')} had finished, so its agents may not know {unfinished.length > 1 ? 'those answers' : 'that answer'}</Gray>}
+      {named.length > 0 && <div className="text-xs text-muted-foreground">{named.map((a) => a.name).join(' · ')}</div>}
       {files.length > 0 && (
-        <div className="flex max-w-full flex-col gap-2 self-start" aria-label="the prompt's files">
+        <div className="flex max-w-full flex-col gap-2 self-start [&_[data-files]]:mt-0" aria-label="the prompt's files">
           {files.map((a, i) =>
-            a.artifact ? (
-              <ArtifactView key={i} artifact={{ ...a.artifact, name: a.artifact.name || a.name }} prompt />
-            ) : (
-              <div key={i} className="flex items-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1 font-mono text-[11px] text-muted-foreground" title={`${a.type} · ${fmtBytes(a.size)}`}>
-                {unread.spin && <Streaming />}
-                <span className="break-all text-foreground">{a.name}</span>
-                <span>{fmtBytes(a.size)}</span>
-                <span>{unread.text}</span>
-              </div>
-            ),
+            // The same line before and after it is read, so nothing under the prompt moves.
+            a.artifact ? <Files key={i} artifacts={[{ ...a.artifact, name: a.artifact.name || a.name }]} lines prompt /> : <FileLine key={i} name={a.name} note={<>{unread.spin && <Streaming />} {unread.text}</>} />,
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Everything a turn's rows read, worked out once. */
+interface TurnParts {
+  turn: TurnView
+  responses: Map<string, EventView>
+  targets: Map<string, string>
+  matrix: Matrix
+  verbose: boolean
+  cleanview: boolean
+}
+
+/** Calls as audit cards, in send order (hidden while cleanview is on). */
+function Calls({ parts, events }: { parts: TurnParts; events: EventView[] }) {
+  if (!events.length) return null
+  if (parts.cleanview) return <Gray>{plural(events.length, 'call')}, hidden while cleanview is on (the switch is under the prompt box)</Gray>
+  return (
+    <>
+      {events.map((e) => (
+        <AuditCard key={e.id} event={e} turn={parts.turn} events={parts.turn.events} peer={peerById(parts.turn, parts.targets.get(e.id) ?? e.from.peerId)} />
+      ))}
     </>
   )
 }
 
-const Streaming = () => <Loader2 size={13} className="animate-spin text-muted-foreground" />
-
-
-/** A peer's question to the user and the secretary's answer on the user's behalf (§9.2). */
-interface Asked {
-  question: string
-  reply?: string
+/** One seat's own calls: its answers, their checks by the secretary. */
+const callsOf = (parts: TurnParts, peerId: string) => {
+  const own = parts.turn.events.filter((e) => e.step === 'respond' && parts.targets.get(e.id) === peerId)
+  const ids = new Set(own.map((e) => e.id))
+  return parts.turn.events.filter((e) => ids.has(e.id) || (e.step === 'gate' && ids.has(e.parsed?.gate?.forEventId ?? '')))
 }
 
-/**
- * One council peer's answer: chip, model, status, rank, and the (streaming) text. A peer
- * the gate dropped stays visible, dimmed and badged; a re-called peer shows what it asked.
- */
-/**
- * §13.6 late results: still generating (with when it gives up and whether it may bill), or how
- * the late job settled. A late result is shown, never judged in this turn.
- */
-function LateBlock({ late }: { late: LateState }) {
-  if (late.state === 'generating') {
-    const left = late.giveUpAt != null ? late.giveUpAt - Date.now() : undefined
-    return (
-      <div className="mb-1.5 flex flex-col gap-0.5 text-sm">
-        <div className="flex items-center gap-1.5 font-medium">
-          <Hourglass size={13} className="text-violet-500" /> still generating
-        </div>
-        {late.note && <div className="text-muted-foreground">{late.note}</div>}
-        {late.giveUpAt != null && (
-          <div className="font-mono text-[11px] text-muted-foreground">
-            gives up at {clock(late.giveUpAt)}
-            {left != null && left > 0 ? ` (in ${fmtDuration(left)})` : ''}; the files appear here when they arrive, not judged in this turn
-          </div>
-        )}
-        {late.mayBill && (
-          <div className="text-xs text-amber-600 dark:text-amber-400">this job may be billed to your key even if it does not finish in time</div>
-        )}
-      </div>
-    )
-  }
-  if (late.state === 'stored')
-    return (
-      <div className="mb-1.5 font-mono text-[11px] text-violet-500">
-        arrived late{late.after != null ? `, ${fmtDuration(late.after)} after the turn` : ''}; not judged in this turn
-      </div>
-    )
-  return (
-    <div className="mb-1.5 flex items-start gap-1.5 text-sm text-amber-600 dark:text-amber-400">
-      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-      <span>{late.note || (late.state === 'expired' ? 'no result arrived before the job was given up' : 'the job failed')}</span>
-    </div>
-  )
-}
-
-function ResponseCard({ peer, event, rank, ranking, dropped, asked, subReason, surrogateSub, only, answersOnly, stands, notJudged, late, atBridge, unanswered, verbose, unseen, pages }: {
-  peer: Peer
-  event?: EventView
-  rank?: RankEntry
-  ranking?: RankEntry[]
-  dropped?: Dropped
-  asked?: Asked
-  /** Why the seat substituted, from the turn's record. */
-  subReason?: string
-  /** §13.8: the seat's judging surrogate was substituted (its generator was not). */
-  surrogateSub?: { from: string; to: string; reason: string }
-  /** The turn's single gradable answer: no matrix, no synthesis. */
-  only?: boolean
-  /** §13.3: the seat's model only generates media; it answered and was ranked but did not grade. */
-  answersOnly?: boolean
-  /** §13.4: no seat could synthesize, so this rank-1 output is the turn's answer. */
-  stands?: boolean
-  /** §13.9: the one seat that saw a file, ranked without grades ("not judged: no other seat could see attachment 1 (image)"). */
-  notJudged?: string
-  /** §13.6: still generating after the turn, or a result that arrived (or gave up) late. */
-  late?: LateState
-  /** §14.4: the turn is parked on this seat's bridge call (its site). */
-  atBridge?: string
-  /** A bridge seat with no answer once the turn is over: what to say instead of waiting. */
-  unanswered?: string
-  /** Expanded chip mode (the council bar's toggle). */
-  verbose: boolean
-  /** §13.9: the prompt's files this seat's answer was not sent ("cannot see attachment 2 (video)"). */
-  unseen?: string
-  /** §13.3: a prompt PDF it was sent only the first pages of, as images. */
-  pages?: string
-}) {
-  const route = outputRoute(peer, event)
-  // Collapsed chips name only the vendor: the host goes on the side line instead.
-  const servedBy = !verbose && route.cascade ? route.host : undefined
-  const status = event?.status ?? 'pending'
-  // §14.10: a research seat's respond answered running: researching, with its times.
-  const research = researching(event)
-  const text = event?.response.text ?? ''
-  const artifacts = event?.response.artifacts
-  const output = hasOutput(text, artifacts) || !!artifacts?.length
-  const sent = ms(event?.sentAt)
-  const got = ms(event?.receivedAt)
-  return (
-    <div
-      className={`rounded-xl border border-border bg-muted/30 p-3 ${dropped ? 'opacity-55' : ''}`}
-      style={{ borderLeft: `3px solid ${chipStyle(peer).background}` }}
-    >
-      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <RouteChip peer={peer} route={route} verbose={verbose} />
-        {!verbose && <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{route.model}</span>}
-        {textOnlySeat(peer) && !artifacts?.some((a) => a.source?.how === 'bridge') && (
-          <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground" title="this harness returns text only for now: files it makes are not captured yet (§13.2)">
-            text only
-          </span>
-        )}
-        {peer.judge && isBridgeRoot(peer.root) && (
-          // §14.7c: a same-site grader for a mode with no temporary chat; it only grades.
-          <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground" title={`${judgeLabel(peer.judge)}, in a temporary chat at the same site, grades in this seat's place; it only grades`}>
-            graded by {judgeLabel(peer.judge)}
-          </span>
-        )}
-        {peer.judge && !isBridgeRoot(peer.root) && (
-          <span
-            className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
-            title={`a judging surrogate (${shownModel(peer.judge.model)} on ${peer.judge.root}) grades in this seat's place and writes its brief${surrogateSub ? `\nsubstituted: ${shownModel(surrogateSub.from)} → ${shownModel(surrogateSub.to)} (${surrogateSub.reason})` : ''}`}
-          >
-            judged by {surrogateSub ? `${surrogateSub.to.split('/').pop()} (substitute for ${judgeLabel(peer.judge)})` : judgeLabel(peer.judge)}
-          </span>
-        )}
-        {event?.bridge &&
-          (() => {
-            // §14.7: the tools this answer asked for and what the page showed on; an ordinary chat.
-            const t = toolTag(event.request.raw, event.bridge.by)
-            return (
-              <>
-                {t.tools && (
-                  <span className="rounded border border-sky-500/50 px-1 font-mono text-[10px] text-sky-600 dark:text-sky-400" title={t.title}>
-                    {t.tools}
-                  </span>
-                )}
-                {couldAct(event) && (
-                  <span className="rounded border border-rose-500/50 px-1 font-mono text-[10px] text-rose-600 dark:text-rose-400" title={COULD_ACT_TITLE}>
-                    {COULD_ACT}
-                  </span>
-                )}
-                {t.ordinary && (
-                  <span className="rounded border border-amber-500/50 px-1 font-mono text-[10px] text-amber-600 dark:text-amber-400" title={t.title}>
-                    ordinary chat
-                  </span>
-                )}
-              </>
-            )
-          })()}
-        {pages && (
-          <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground" title={`${pages}: its model takes images but not files, so it was sent the PDF's pages as images`}>
-            {pages}
-          </span>
-        )}
-        {unseen && (
-          <span className="rounded border border-amber-500/50 px-1 font-mono text-[10px] text-amber-600 dark:text-amber-400" title={`${unseen}: it answered from a line naming the file`}>
-            {unseen}
-          </span>
-        )}
-        {answersOnly && !peer.judge && (
-          <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground" title="this model only generates media: it answers and is ranked, but does not grade">
-            answers only
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-          {dropped && (
-            <span className="rounded border border-border px-1 text-foreground" title={dropped.reason}>
-              not graded · {dropped.kind}
-            </span>
-          )}
-          {rank && (
-            <span className="text-foreground" title={notJudged}>
-              {only ? '#1 · only gradable answer' : `${rankText(rank, ranking)}${rank.majorityGrade ? ` · ${rank.majorityGrade}` : ''}${notJudged ? ' · not judged' : ''}${stands ? ' · stands' : ''}`}
-            </span>
-          )}
-          {sent != null && got != null && <span>{((got - sent) / 1000).toFixed(1)}s</span>}
-          {/* The provider's reported cost, on the user's key; "pending" while a speech cost is looked up. */}
-          {costText(event) && (
-            <span title={event?.costLookup ? 'the provider has not reported the cost yet; it fills in by itself' : 'reported by the provider; billed to your key'}>
-              {costText(event) === 'pending' ? 'cost pending' : costText(event)}
-            </span>
-          )}
-          {unanswered ? (
-            <span title={unanswered}>not answered</span>
-          ) : (
-            <>
-              {(status === 'pending' || status === 'streaming') && <Streaming />}
-              {status === 'awaiting' && <span className="text-violet-500">{research ? 'researching' : atBridge ? 'at the bridge' : 'generating'}</span>}
-              {status === 'error' && <span className="text-red-500">error</span>}
-            </>
-          )}
-          {output && <CopyButton text={outputCopy(text, artifacts)} label="response" />}
-        </span>
-      </div>
-      {/* What the turn's thinking level became for this call, as the event recorded it ("thinking 4 → High", or why none was sent). */}
-      {event && thinkingRecorded(event) && <div className="-mt-1 mb-1.5 font-mono text-[11px] text-muted-foreground">{thinkingRecorded(event)}</div>}
-      {(route.substituteFor || route.answeredBy || servedBy) && (
-        <div className="-mt-1 mb-1.5 flex flex-wrap gap-x-2 font-mono text-[11px] text-muted-foreground">
-          {route.substituteFor && <span title={subReason}>substitute for {route.substituteFor}</span>}
-          {route.answeredBy && <span title={`the seat's model was ${shownModel(event?.to.model)}`}>answered by {route.answeredBy}{route.answeredHost ? ` on ${route.answeredHost}` : ''} (free fallback)</span>}
-          {servedBy && <span title={shownModel(event?.to.model)}>served by {servedBy}</span>}
-        </div>
-      )}
-      {asked && (
-        <div className="mb-1.5 flex min-w-0 flex-col gap-0.5 border-b border-border/60 pb-1.5 sm:flex-row sm:items-start sm:gap-2">
-          <Expandable label="asked" text={asked.question} className="sm:max-w-[50%]" />
-          {asked.reply != null && <Expandable label="secretary" text={asked.reply} className="sm:flex-1" />}
-        </div>
-      )}
-      {late && <LateBlock late={late} />}
-      {atBridge && !output && (
-        <div className="text-sm text-muted-foreground">
-          {research
-            ? `${researchingText(research)}; you can close this page and come back`
-            : peer.long
-              ? `waiting on the bridge: ${atBridge}. It is taken up within about 20 s, then the site researches (a research seat usually takes 15 to 25 minutes); you can close this page and come back`
-              : `waiting on the bridge: ${atBridge}. It is taken up within about 20 s, then ${BRIDGE_TIME.replace('about ', 'takes about ')}; you can close this page and come back`}
-        </div>
-      )}
-      {}
-      {askedRows(event).length > 0 && (
-        <ul className="mb-1 flex flex-col gap-0.5 font-mono text-[11px] text-muted-foreground">
-          {askedRows(event).map((a, i) => (
-            <li key={i}>
-              {a.at != null ? `${hhmm(a.at)} · ` : ''}
-              {a.text}
-            </li>
-          ))}
-        </ul>
-      )}
-      {unanswered ? (
-        <div className="text-sm text-muted-foreground">{unanswered}</div>
-      ) : late?.state === 'generating' ? null : status === 'error' ? (
-        late ? null : <div className="font-mono text-xs text-red-500">{(event && errorText(event)) ?? 'failed'}{event && mayHaveActed(event) ? `; ${MAY_HAVE_ACTED}` : ''}<FinishAtSite bridge={event?.bridge} /></div>
-      ) : output ? (
-        <>
-          {text && <Prose text={text} className="text-sm leading-relaxed" />}
-          <ArtifactList artifacts={artifacts} />
-        </>
-      ) : atBridge ? null : (
-        <div className="text-sm text-muted-foreground">{event ? 'waiting for the first tokens…' : 'not sent yet'}</div>
-      )}
-      {event && noPictureLine(event) && <div className="mt-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">{noPictureLine(event)}</div>}
-      {event && memorySavedLine(event) && <div className="mt-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">{memorySavedLine(event)}</div>}
-      {event && actionsOf(event) && (() => {
-        // §14.7d: what the seat did with its acting tools, in the site's words.
-        const a = actionsOf(event)!
-        return 'notShown' in a ? (
-          <div className="mt-1 font-mono text-[11px] text-muted-foreground">{ACTIONS_NOT_SHOWN}</div>
-        ) : (
-          <ul className="mt-1 list-disc pl-5 font-mono text-[11px] text-muted-foreground">
-            {a.items.map((t, i) => <li key={i}>{t}</li>)}
-            {a.more && <li className="list-none -ml-5">and more</li>}
-          </ul>
-        )
-      })()}
-      {event && allowedUnreported(event) && <div className="mt-1 font-mono text-[11px] text-rose-600 dark:text-rose-400">{allowedUnreported(event)}</div>}
-      {}
-      {event && <OwnerAnswers event={event} className="mt-1" />}
-    </div>
-  )
-}
-
-/** The winner's synthesis in its chip color, with who wrote it. */
-function SynthesisCard({ writer, event, text, artifacts, brief, streaming, verbose, note, passed, judge }: {
-  writer: Peer | undefined
-  /** A turn from before §14.7c, whose same-site judge wrote it ("Chat · GPT-6"): "written by <seat>'s judge (…)". */
-  judge?: string
-  /** §13.9: why another seat wrote, or what the writer could not see. */
-  note?: string
-  /** §13.4: "<rank-1> ranked first but cannot see every answer (image), so <writer> wrote". */
-  passed?: string
-  /** §13.8: the brief the writer's surrogate wrote for its generator (shown above the output). */
-  brief?: { text: string; model: string }
-  /** The synthesize call whose text is shown: its route names the chip. */
-  event?: EventView
-  text: string
-  artifacts?: Artifact[]
-  streaming: boolean
-  verbose: boolean
-}) {
-  const c = chipStyle(writer)
-  return (
-    <div className="rounded-xl border-2 p-4" style={{ borderColor: writer?.color.startsWith('#') ? writer.color : '#ffe119' }}>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="rounded px-1.5 py-0.5 font-medium" style={c}>synthesis</span>
-        <span>written by</span>
-        <RouteChip peer={writer} route={outputRoute(writer, event)} verbose={verbose} />
-        {judge && <span className="-ml-2">{`'s judge (${judge})`}</span>}
-        {streaming && <Streaming />}
-        {(text || artifacts?.length) && <span className="ml-auto"><CopyButton text={outputCopy(text, artifacts)} label="synthesis" /></span>}
-      </div>
-      {passed && <div className="mb-2 font-mono text-[11px] text-amber-600 dark:text-amber-400">{passed}</div>}
-      {note && <div className="mb-2 font-mono text-[11px] text-amber-600 dark:text-amber-400">{note}</div>}
-      {brief && (
-        <div className="mb-2 rounded-md border border-border bg-background/60 px-3 py-2">
-          <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            brief, written by {brief.model} (judging surrogate) for the generator
-            <span className="ml-auto">
-              <CopyButton text={brief.text} label="brief" />
-            </span>
-          </div>
-          <Prose text={brief.text} className="text-sm leading-relaxed" />
-        </div>
-      )}
-      {text || artifacts?.length ? (
-        <>
-          {text && <Prose text={text} className="leading-relaxed" />}
-          <ArtifactList artifacts={artifacts} />
-        </>
-      ) : (
-        <div className="text-sm text-muted-foreground">writing…</div>
-      )}
-      {event && noPictureLine(event) && <div className="mt-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">{noPictureLine(event)}</div>}
-      {event && memorySavedLine(event) && <div className="mt-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">{memorySavedLine(event)}</div>}
-      {event && <OwnerAnswers event={event} className="mt-1" />}
-    </div>
-  )
-}
-
-/** §13.4: no seat could synthesize, so the rank-1 output stands as the turn's answer. */
-function StandsLine({ peer, verbose, event, reason }: { peer: Peer | undefined; verbose: boolean; event?: EventView; reason: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border-2 border-dashed border-border px-4 py-2 text-xs text-muted-foreground" title={reason}>
-      <span className="font-medium text-foreground">#1 stands</span>
-      {peer && <RouteChip peer={peer} route={outputRoute(peer, event)} verbose={verbose} />}
-      <span>no seat here could see every ranked output and write a synthesis, so this output above is the answer</span>
-    </div>
-  )
-}
-
-/** §13.3 enough judges: the turn stopped after respond, every output shown, nothing ranked. */
-const UnjudgedLine = ({ text }: { text: string }) => (
-  <div className="flex items-start gap-1.5 rounded-xl border border-amber-500/50 px-4 py-2 text-xs text-amber-600 dark:text-amber-400">
-    <AlertTriangle size={13} className="mt-px shrink-0" /> <span>not judged · {text}</span>
-  </div>
-)
-
-function useTick(on: boolean) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const id = setInterval(() => setNow(Date.now()), 250)
-    return () => clearInterval(id)
-  }, [on])
-  return now
-}
-
-function StatusLine({ turn, answered, gradersDone, graders, writer, only, stands, generating = [], parked, onCancel, research }: {
-  turn: Turn
-  answered: number
-  gradersDone: number
-  graders: number
-  writer?: Peer
-  only?: boolean
-  stands?: boolean
-  /** §13.6: seats whose media job is still running after the turn. */
-  generating?: string[]
-  /** §14.4: what a parked or waking turn waits on. */
-  parked?: ParkedView
-  /** Stop the turn (cancelTurn); available while it runs, parked included. */
-  onCancel?: () => Promise<void>
-  /** §14.10: a research seat is running (its long run is out). */
-  research?: boolean
-}) {
-  const [cancelling, setCancelling] = useState(false)
-  const running = isRunning(turn.status)
-  const now = useTick(running)
-  const start = ms(turn.startedAt)
-  const end = ms(turn.finishedAt) ?? now
-  const elapsed = start != null ? `${((end - start) / 1000).toFixed(1)}s` : ''
-  if (turn.status === 'error')
-    return (
-      <div className="flex items-center gap-1.5 text-xs text-red-500">
-        <AlertTriangle size={13} /> {turn.error ?? 'the turn failed'} {elapsed && `· ${elapsed}`}
-      </div>
-    )
-  const text = parked
-    ? parked.text
-    : turn.status === 'queued'
-      ? 'queued'
-      : turn.status === 'responding'
-      ? `responding · ${answered}/${turn.council.peers.length} answered`
-      : turn.status === 'grading'
-        ? `grading · ${gradersDone}/${graders} graders done`
-        : turn.status === 'synthesizing'
-          ? `synthesizing · ${writer ? collapsedLabel(writer) : 'winner'} writing`
-          : turn.unjudged
-            ? 'done · not judged'
-            : only
-              ? 'done · only one gradable answer'
-              : stands
-                ? 'done · #1 stands'
-                : 'done'
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-      {running && (parked ? <Hourglass size={12} className="text-violet-500" /> : <Streaming />)}
-      {text} {elapsed && `· ${elapsed}`}
-      {parked?.wakeAt != null && (
-        <span>
-          · checks again by itself at {clock(parked.wakeAt)}
-          {parked.wakeAt > now ? ` (in ${fmtDuration(parked.wakeAt - now)})` : ''} · you can close this page and come back
-        </span>
-      )}
-      {running && onCancel && (
-        <button
-          type="button"
-          disabled={cancelling || !!turn.cancelRequested}
-          onClick={() => {
-            setCancelling(true)
-            void onCancel().catch(() => setCancelling(false))
-          }}
-          className="ml-1 rounded border border-border px-1.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
-          title="stop this turn: calls still out are dropped; what has arrived stays"
-        >
-          {cancelling || turn.cancelRequested ? 'cancelling…' : 'cancel'}
-        </button>
-      )}
-      {generating.length > 0 && <span className="text-violet-500">· still generating: {generating.join(', ')}</span>}
-      {running && onCancel && research && <span className="basis-full">{RESEARCH_CANCEL}</span>}
-    </div>
-  )
-}
-
-const secs = (n: number) => `${n < 10_000 ? (n / 1000).toFixed(1) : Math.round(n / 1000)} s`
-
-/** One line per pipeline step: calls, model-calling loops, tool calls, and wall time. */
-function PhaseLines({ events, running, legs }: { events: EventView[]; running: boolean; legs?: number }) {
-  const now = useTick(running)
-  const rows = phases(events)
+/** An agent's steps in plain words, in order. */
+function Steps({ event }: { event: EventView | undefined }) {
+  const rows = stepRows(event)
   if (!rows.length) return null
   return (
-    <div className="flex flex-col font-mono text-[11px] text-muted-foreground">
-      {rows.map((r) => {
-        const end = r.open && running ? now : r.last
-        const span = r.first != null && end != null ? secs(end - r.first) : '—'
-        return (
-          <div key={r.step}>
-            {r.step} · {plural(r.calls, 'call')} · {plural(r.loops, 'loop')} · {plural(r.tools, 'tool')} · {span}
-            {r.bridge && ` · ${splitText(r.bridge)}`}
+    <ol className="max-h-72 overflow-auto text-[13px] leading-6 text-muted-foreground">
+      {rows.map((r, i) => (
+        <li key={i} className="flex gap-3">
+          <span className="w-20 shrink-0 tabular-nums">{r.at != null ? wallTime(r.at) : ''}</span>
+          <span className="min-w-0 break-words">{r.text}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** What stands behind an answer, as gray lines: how it was run, what it cost. */
+function facts(peer: Peer | undefined, e: EventView | undefined): string[] {
+  if (!e) return []
+  const route = outputRoute(peer, e)
+  const sent = ms(e.sentAt)
+  const got = ms(e.receivedAt)
+  const tools = e.bridge ? toolTag(e.request.raw, e.bridge.by) : undefined
+  const cost = costText(e)
+  return [
+    /\?\//.test(route.expanded) ? '' : `asked ${route.expanded}`,
+    sent != null && got != null ? `the call itself took ${span(got - sent)}` : '',
+    thinkingRecorded(e) ?? '',
+    tools?.tools ? `tools: ${tools.tools}` : '',
+    tools?.ordinary ? 'in an ordinary chat, which stays in your history at the site' : '',
+    route.cascade && route.host ? `served by ${route.host}` : '',
+    peer && textOnlySeat(peer) && !e.response.artifacts?.some((a) => a.source?.how === 'bridge') ? 'this agent returns text only for now: files it makes are not brought back' : '',
+    cost ? (cost === 'pending' ? 'cost pending: the provider has not reported it yet' : `${cost}, billed to your key`) : '',
+  ].filter(Boolean)
+}
+
+/** What the reader should know about an answer beside its text, in gray: substitutes, what it could not see, what it did. */
+function Notes({ parts, peer, event: e }: { parts: TurnParts; peer: Peer | undefined; event: EventView }) {
+  const { turn } = parts
+  const route = outputRoute(peer, e)
+  const unseen = unseenText(unseenOnCall(e, turn))
+  const pages = pagesOnCall(e, turn)
+  const actions = actionsOf(e)
+  // Why this very substitute answered; a later one (for a grade) must not change what stands here.
+  const why = route.substituteFor ? turn.substitutions?.find((s) => s.seat === peer?.id && !s.surrogate && !WRITER_REASONS.has(s.reason) && [e.to.entry, e.to.model].includes(s.to))?.reason : undefined
+  const lines = [
+    route.substituteFor ? `${shownModel(route.model) ?? 'Another model'} answered in place of ${route.substituteFor}${why ? `: ${why}` : ''}` : '',
+    route.answeredBy ? `${route.answeredBy}${route.answeredHost ? ` on ${route.answeredHost}` : ''} answered in place of ${shownModel(e.to.model)} (free fallback)` : '',
+    unseen ? `it ${unseen} and answered from a line naming the file` : '',
+    pages ? `it ${pages}: its model takes images but not files, so it was sent the PDF's pages as images` : '',
+    ...askedRows(e).map((a) => `${a.at != null ? `${hhmm(a.at)} · ` : ''}${a.text}`),
+    noPictureLine(e) ?? '',
+    memorySavedLine(e) ?? '',
+    couldAct(e) ? COULD_ACT_TITLE : '',
+    actions && 'notShown' in actions ? ACTIONS_NOT_SHOWN : '',
+    allowedUnreported(e) ?? '',
+  ].filter(Boolean)
+  return (
+    <>
+      {lines.map((l, i) => (
+        <Gray key={i}>{l}</Gray>
+      ))}
+      {actions && 'items' in actions && (
+        <ul className="mt-1 list-disc pl-5 text-[13px] leading-5 text-muted-foreground">
+          {actions.items.map((t, i) => <li key={i}>{t}</li>)}
+          {actions.more && <li className="-ml-5 list-none">and more</li>}
+        </ul>
+      )}
+      <OwnerAnswers event={e} className="mt-1" />
+    </>
+  )
+}
+
+/** Re-called peers: their first reply was a question the secretary answered (§9.2). */
+function askedOf(parts: TurnParts, peerId: string, last: EventView | undefined): { question: string; reply?: string } | undefined {
+  if (!last || last.attempt < 2 || last.from.role !== 'secretary') return undefined
+  const first = parts.turn.events.find((e) => e.step === 'respond' && e.attempt === 1 && parts.targets.get(e.id) === peerId)
+  return first && { question: first.response.text, reply: gateFor(parts.turn.events, first.id)?.reply }
+}
+
+/** One agent's answer, or that it has none. The first is open, the later ones are one line. */
+function AnswerRow({ parts, item, first, paler, since, from }: { /** It joined under a later prompt: the number of its own. */ from?: number; parts: TurnParts; item: Extract<Item, { kind: 'answer' }>; first: boolean; /** The combined answer is in: this one steps back. */ paler: boolean; since?: number }) {
+  const { turn, verbose } = parts
+  const [open, toggle] = useFold(`${turn.id}/${item.key}`, first || asksYou(item.event))
+  const peer = peerById(turn, item.peerId)
+  const e = item.event as EventView | undefined
+  const text = e?.response.text ?? ''
+  const artifacts = e?.response.artifacts
+  const output = hasOutput(text, artifacts) || !!artifacts?.length
+  const asked = askedOf(parts, item.peerId, e)
+  const files = artifacts?.filter((a) => !a.lost).length ?? 0
+  const end = ms(turn.finishedAt)
+  const after = end != null && item.at > end ? `${fmtDuration(item.at - end)} after ${from ? 'its end' : 'the end'}` : ''
+  const says =
+    item.outcome === 'none' ? [from && `P${from}: `, item.why].filter(Boolean).join('')
+    : item.outcome === 'late' ? `${lateNoun(e)}${from ? ` for P${from}` : ''} is in${after ? `, ${after}` : ''}, not graded`
+    : firstSentence(text) || (files ? `made ${plural(files, 'file')}` : 'answered')
+  return (
+    <div data-joined={from ? `${turn.id}/${item.key}` : item.key} className="border-b border-border py-4">
+      <Row open={open} onToggle={toggle} label={<AgentLabel peer={peer} event={e} verbose={verbose} />} {...(open && item.outcome === 'answered' ? {} : { says })} whole={item.outcome !== 'answered'} at={item.at} {...(since != null ? { took: item.at - since } : {})}>
+        <div className="mt-3 select-text">
+          {asked && (
+            <div className="mb-2 flex flex-col gap-0.5">
+              <Expandable label="it asked" text={asked.question} />
+              {asked.reply != null && <Expandable label="answered for you" text={asked.reply} />}
+            </div>
+          )}
+          {asksYou(e) && (
+            <div className="text-[15px] leading-6">
+              It needs an answer that only you can give. The chat waits in your history at {e?.bridge?.site ?? 'the site'}
+              <FinishAtSite bridge={e?.bridge} />. The other agents go on without it.
+            </div>
+          )}
+          {item.outcome === 'none' && !asksYou(e) && (
+            <Gray>
+              {item.dropped?.reason && item.dropped.kind !== 'error' ? item.dropped.reason : item.why}
+              {e && mayHaveActed(e) ? `; ${MAY_HAVE_ACTED}` : ''}
+              <FinishAtSite bridge={e?.bridge} />
+            </Gray>
+          )}
+          {output && (
+            <div className={paler || item.outcome === 'none' ? 'text-muted-foreground' : ''}>
+              {text && <Prose text={text} className="text-[15px] leading-6" />}
+              <Files artifacts={artifacts} />
+            </div>
+          )}
+          {e && <Notes parts={parts} peer={peer} event={e} />}
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <Fold line={stepsLine(e) ?? 'How it was made'}>
+                {() => (
+                  <>
+                    <div>{facts(peer, e).map((l, i) => <Gray key={i}>{l}</Gray>)}</div>
+                    <Steps event={e} />
+                    <Calls parts={parts} events={callsOf(parts, item.peerId)} />
+                  </>
+                )}
+              </Fold>
+            </div>
+            {output && <span className="mt-2"><CopyButton text={outputCopy(text, artifacts)} label="response" /></span>}
           </div>
-        )
-      })}
-      {legs != null && legs > 1 && <div>{legs} legs</div>}
+        </div>
+      </Row>
     </div>
   )
 }
 
-function TurnBlock({ turn, cleanview, verbose, onCancel }: { turn: TurnView; cleanview: boolean; verbose: boolean; onCancel?: (tid: string) => Promise<void> }) {
+/** The grading, in one line where it happened; the table and what went wrong in it are behind the line. */
+function GradedRow({ parts, at }: { parts: TurnParts; at: number }) {
+  const [open, toggle] = useFold(`${parts.turn.id}/graded`, false)
+  return (
+    <div data-joined="graded" className="border-b border-border py-4">
+      <Row open={open} onToggle={toggle} label={<span className="text-[15px] leading-6">Graded</span>} says={gradedLine(parts.turn, parts.responses)} whole at={at}>
+        <Grades parts={parts} />
+      </Row>
+    </div>
+  )
+}
+
+function Grades({ parts }: { parts: TurnParts }) {
+  const { turn, matrix, responses } = parts
   const { events } = turn
-  const targets = useMemo(() => targetPeers(turn, events), [turn, events])
-  const matrix = useMemo(() => gradeMatrix(turn, events), [turn, events])
-
-  /** The latest respond event per council peer (retries replace earlier attempts). */
-  const responses = useMemo(() => {
-    const m = new Map<string, EventView>()
-    for (const e of events) if (e.step === 'respond' && targets.get(e.id)) m.set(targets.get(e.id)!, e)
-    return m
-  }, [events, targets])
-
-  /** Dropped peers: the turn's list once written, else live from respond-gate verdicts. */
-  const dropped = useMemo(() => {
-    const m = new Map<string, Dropped>()
-    for (const d of turn.dropped ?? []) m.set(d.peerId, d)
-    if (turn.dropped) return m
-    for (const e of events) {
-      const g = e.step === 'gate' ? e.parsed?.gate : undefined
-      if (!g || (g.kind !== 'refusal' && g.kind !== 'empty')) continue
-      const target = events.find((x) => x.id === g.forEventId)
-      if (target?.step === 'respond' && responses.get(g.peerId)?.id === target.id)
-        m.set(g.peerId, { peerId: g.peerId, kind: g.kind, reason: g.reason ?? '', eventId: target.id })
-    }
-    return m
-  }, [turn.dropped, events, responses])
-
-  /** Re-called peers: their first reply was a question the secretary answered (§9.2). */
-  const asked = useMemo(() => {
-    const m = new Map<string, Asked>()
-    for (const [pid, last] of responses) {
-      if (last.attempt < 2 || last.from.role !== 'secretary') continue
-      const first = events.find((e) => e.step === 'respond' && e.attempt === 1 && targets.get(e.id) === pid)
-      if (!first) continue
-      m.set(pid, { question: first.response.text, reply: gateFor(events, first.id)?.reply })
-    }
-    return m
-  }, [responses, events, targets])
-
-  /** Per seat: why it substituted, from the turn's latest record for that seat. */
-  const subReason = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const s of turn.substitutions ?? []) if (!s.surrogate && !WRITER_REASONS.has(s.reason)) m.set(s.seat, s.reason)
-    return m
-  }, [turn.substitutions])
-  /** §13.8: per seat, its surrogate's latest substitution. */
-  const surrogateSub = useMemo(() => {
-    const m = new Map<string, { from: string; to: string; reason: string }>()
-    for (const s of turn.substitutions ?? []) if (s.surrogate) m.set(s.seat, { from: s.from, to: s.to, reason: s.reason })
-    return m
-  }, [turn.substitutions])
-
+  const peers = turn.council.peers
   /**
    * Matrix headers name the seat, as its chip does (label and colour), rows and columns alike;
    * the model that actually answered (rows) or graded (columns) is the title, with its route.
@@ -577,10 +324,9 @@ function TurnBlock({ turn, cleanview, verbose, onCancel }: { turn: TurnView; cle
       if (!e?.to.model) return undefined
       const seat = peerById(turn, e.to.peerId ?? e.from.peerId)
       const r = outputRoute(seat, e)
-      const verb = e.step === 'grade' ? 'graded' : 'answered'
       return {
-        text: seat ? collapsedLabel(seat) : r.vendor,
-        title: [`${verb} by ${r.model ?? r.vendor}`, r.expanded, r.substituteFor ? `substitute for ${r.substituteFor}` : ''].filter(Boolean).join('\n'),
+        text: seat ? seatName(turn, responses, seat.id) : r.vendor,
+        title: [`${e.step === 'grade' ? 'graded' : 'answered'} by ${r.model ?? r.vendor}`, r.expanded, r.substituteFor ? `substitute for ${r.substituteFor}` : ''].filter(Boolean).join('\n'),
       }
     }
     const rows = new Map<string, Served>()
@@ -600,132 +346,29 @@ function TurnBlock({ turn, cleanview, verbose, onCancel }: { turn: TurnView; cle
     return { rows, cols }
   }, [responses, events, turn])
 
-  const peers = turn.council.peers
-  // §14.4: a parked or waking turn says what it waits on; cards and matrix show what has arrived.
-  /** A bridge call that is out reads "at the bridge" from the moment its event exists, parked or not (§14.6). */
-  // Once the turn is over nothing waits on the bridge any more, whatever an event still says.
-  const atBridgeSite = (p: Peer, r: EventView | undefined) =>
-    !isRunning(turn.status)
-      ? undefined
-      : r?.bridge && r.status === 'awaiting'
-      ? r.bridge.site
-      : parked?.waiting.has(p.id)
-        ? (turn.parked?.waitingOn.find((w) => w.peerId === p.id)?.site ?? p.root?.replace(/@bridge$/, '') ?? 'the bridge')
-        : undefined
-  const parked = useMemo(() => parkedView(turn, events, (id) => { const p = peerById(turn, id); return p ? collapsedLabel(p) : id }), [turn, events])
+  const nameOf = (id: string) => seatName(turn, responses, id)
+  const dropped = new Set((turn.dropped ?? []).map((d) => d.peerId))
   const ranked = turn.ranking ? new Set(turn.ranking.map((r) => r.peerId)) : undefined
-  const only = turn.ranking?.length === 1 && !turn.synthesis
-  const answered = peers.filter((p) => {
-    const s = responses.get(p.id)?.status
-    return (s === 'ok' || s === 'salvaged') && !dropped.has(p.id)
-  })
   // Once ranked, the matrix covers exactly the ranked peers; before, every gradable one.
   // Seats still generating (or settled late) have no row or column in this turn (§13.6).
   const lateIds = lateSeats(turn)
   const inMatrix = (p: Peer) => !lateIds.has(p.id) && (ranked ? ranked.has(p.id) : !dropped.has(p.id))
   // A grader whose every cell was skipped (§13.3) still has a column of dashes.
   const graderIds = new Set([...events.filter((e) => e.step === 'grade').map((e) => e.from.peerId), ...matrix.keys(), ...(turn.skipped ?? []).map((c) => c.graderPeerId)])
-  // "Answers only" seats (§13.3) have a row and no column.
-  const graders = peers.filter((p) => graderIds.has(p.id) && inMatrix(p) && !(turn.answersOnly ?? []).includes(p.id))
-  const receivers = peers.filter((p) => inMatrix(p) && (answered.includes(p) || [...matrix.values()].some((c) => c.has(p.id))))
-  const showMatrix = graders.length > 0 && receivers.length > 0 && !only && (turn.ranking?.length ?? 2) > 1
-
-  // The synthesis call, not a surrogate's brief (§13.8): the brief is shown above the output. A
-  // bridge seat writes its own (§14.7c) and has no brief; the call the turn records wins.
-  const seatOf = (e: EventView) => peerById(turn, targets.get(e.id) ?? e.from.peerId)
-  const recorded = turn.synthesis?.eventId ? events.find((e) => e.id === turn.synthesis!.eventId && e.step === 'synthesize') : undefined
-  const synthEvent = recorded ?? [...events].reverse().find((e) => e.step === 'synthesize' && !isBrief(e, seatOf(e)))
-  const briefEvent = [...events].reverse().find((e) => e.step === 'synthesize' && isBrief(e, seatOf(e)))
-  const writerId = turn.synthesis?.writerPeerId ?? (synthEvent ? targets.get(synthEvent.id) ?? synthEvent.from.peerId : briefEvent ? targets.get(briefEvent.id) ?? briefEvent.from.peerId : undefined)
-  const writer = peerById(turn, writerId)
-  const synthText = turn.synthesis?.text ?? (synthEvent?.status === 'error' ? '' : synthEvent?.response.text ?? '')
-  const synthArtifacts = turn.synthesis?.artifacts ?? (synthEvent?.status === 'error' ? undefined : synthEvent?.response.artifacts)
-  // A brief box only for a recorded brief (or, while writing, a generator's surrogate brief as it arrives).
-  const brief = turn.synthesis
-    ? turn.synthesis.brief && { text: turn.synthesis.brief.text, model: shownModel(turn.synthesis.brief.model) }
-    : briefEvent && briefEvent.status !== 'error' && briefEvent.response.text
-      ? { text: briefEvent.response.text, model: shownModel(briefEvent.to.model) }
-      : undefined
-  // A turn from before §14.7c, when the same-site judge wrote: "written by <seat>'s judge (Chat · GPT-6)",
-  // read from the recorded call's `surrogate` only. A synthesis by a bridge seat now is the seat's own.
-  const writerJudge = synthEvent && writer && judgeWrote(synthEvent, writer) ? surrogateOf(synthEvent, writer) : undefined
-  const judgeName = writerJudge ? judgeLabel({ ...writer!.judge, ...writerJudge } as Parameters<typeof judgeLabel>[0]) : undefined
-  const showSynth = !only && (!!turn.synthesis || (!!synthEvent && synthEvent.status !== 'error') || !!brief)
-  // §13.4: the backend records when the rank-1 output stands as the turn's answer.
-  const stands = !!turn.stands
-  const top = turn.stands
   const answersOnly = new Set(turn.answersOnly ?? [])
-  // §13.9 who judges, who writes: graders that stepped aside for the prompt's files; files no judge
-  // saw; another seat writing because the winner could not see them, or a writer that could not.
-  const asides = promptAsides(turn, events)
-  // The backend's Turn.partial lines as written; the derived no-judge line only when they are absent.
-  const partial = partialLines(turn, events)
-  const unjudgedSeat = notJudged(turn, events)
-  const stoodIn = writerStoodIn(turn, events)
-  const seatName = (id: string) => {
-    const w = peerById(turn, id)
-    return w ? collapsedLabel(w) : id
-  }
-  // The chosen writer's call failed and the next ranked seat wrote (substitution reason 'error').
-  const failed = writersFailed(turn).filter((id) => id !== stoodIn?.winner)
-  const failedNote = failed.length ? `${failed.map(seatName).join(' and ')}, whose call${failed.length > 1 ? 's' : ''} failed` : undefined
-  // §13.4: the rank-1 seat was passed over as writer: it cannot see every ranked answer (reason 'outputs').
-  const passed = writerPassedOver(turn)
-  const passedNote = passed && writer ? passedOverText(seatName(passed.seat), collapsedLabel(writer), passed.detail) : undefined
-  const synthNote = stoodIn
-    ? `wrote instead of ${seatName(stoodIn.winner)}, which ${stoodIn.why}${failedNote ? `, and of ${failedNote}` : ''}`
-    : failedNote
-      ? `wrote instead of ${failedNote}`
-      : !turn.partial?.length && synthEvent && unseenOnCall(synthEvent, turn).length
-        ? `the writer ${unseenText(unseenOnCall(synthEvent, turn))!.replace(/^cannot/, 'could not')}`
-        : undefined
-
+  // "Answers only" seats (§13.3) have a row and no column.
+  const graders = peers.filter((p) => graderIds.has(p.id) && inMatrix(p) && !answersOnly.has(p.id))
+  const receivers = peers.filter((p) => inMatrix(p) && (['ok', 'salvaged'].includes(responses.get(p.id)?.status ?? '') || [...matrix.values()].some((c) => c.has(p.id))))
+  const judges = peers.flatMap((p) => {
+    if (!p.judge) return []
+    const sub = (turn.substitutions ?? []).filter((s) => s.surrogate && s.seat === p.id).at(-1)
+    return [`${seatName(turn, responses, p.id)} is judged by ${judgeLabel(p.judge)}${sub ? `, replaced by ${shownModel(sub.to)} (${sub.reason})` : ''}`]
+  })
+  const steps = events.filter((e) => e.step === 'grade' || e.step === 'extract' || (e.step === 'gate' && events.some((x) => x.id === e.parsed?.gate?.forEventId && x.step === 'grade')))
   return (
-    <section className="flex flex-col gap-3">
-      <PromptBubble prompt={turn.prompt} attachments={turn.attachments ?? []} turn={turn} />
-      {peers.map((p) => (
-        <ResponseCard
-          key={p.id}
-          peer={p}
-          event={responses.get(p.id)}
-          rank={turn.ranking?.find((r) => r.peerId === p.id)}
-          ranking={turn.ranking}
-          dropped={dropped.get(p.id)}
-          asked={asked.get(p.id)}
-          subReason={subReason.get(p.id)}
-          surrogateSub={surrogateSub.get(p.id)}
-          only={only}
-          answersOnly={answersOnly.has(p.id)}
-          stands={top?.peerId === p.id}
-          {...(unjudgedSeat.has(p.id) ? { notJudged: unjudgedSeat.get(p.id)! } : {})}
-          late={lateState(turn, p.id, responses.get(p.id))}
-          atBridge={atBridgeSite(p, responses.get(p.id))}
-          {...(() => {
-            const r = responses.get(p.id)
-            const u = isBridgeRoot(p.root) || r?.bridge ? bridgeUnanswered(turn, r) : undefined
-            return u ? { unanswered: u } : {}
-          })()}
-          verbose={verbose}
-          {...(() => {
-            const r = responses.get(p.id)
-            const u = r ? unseenText(unseenOnCall(r, turn)) : undefined
-            const pg = r ? pagesOnCall(r, turn) : undefined
-            return { ...(u ? { unseen: u } : {}), ...(pg ? { pages: pg } : {}) }
-          })()}
-        />
-      ))}
-      {turn.unjudged && <UnjudgedLine text={turn.unjudged} />}
-      {/* §13.9: why the turn is partial (no judge saw a file, one seat alone saw it), above the ranking. */}
-      {(showMatrix || !!turn.partial?.length) && partial.length > 0 && (
-        <div role="note" className="flex flex-col gap-0.5 rounded-md border border-amber-500/50 px-2 py-1 text-xs text-amber-600 dark:text-amber-400">
-          {partial.map((l, i) => (
-            <div key={i} className="flex items-start gap-1.5">
-              <AlertTriangle size={13} className="mt-px shrink-0" /> {shownText(l)}
-            </div>
-          ))}
-        </div>
-      )}
-      {showMatrix && (
+    <div className="mt-3 flex flex-col gap-2 select-text">
+      <PartialNote parts={parts} />
+      {graders.length > 0 && receivers.length > 0 ? (
         <GradeMatrix
           graders={graders}
           receivers={receivers}
@@ -735,32 +378,343 @@ function TurnBlock({ turn, cleanview, verbose, onCancel }: { turn: TurnView; cle
           colServed={served.cols}
           skipped={turn.skipped}
           answersOnly={answersOnly}
-          aside={asides}
-          notJudged={unjudgedSeat}
-          gaps={gradeGaps(turn, events, graders, matrix)}
+          aside={promptAsides(turn, events)}
+          notJudged={notJudged(turn, events)}
+          gaps={gradeGaps(turn, events, graders, matrix, nameOf)}
+          nameOf={nameOf}
         />
+      ) : (
+        <Gray>no grade is in yet</Gray>
       )}
-      {showSynth && <SynthesisCard writer={writer} event={synthEvent} text={synthText} artifacts={synthArtifacts} brief={brief || undefined} streaming={!turn.synthesis} verbose={verbose} {...(synthNote ? { note: synthNote } : {})} {...(passedNote ? { passed: passedNote } : {})} {...(judgeName ? { judge: judgeName } : {})} />}
-      {top && <StandsLine peer={peerById(turn, top.peerId)} event={events.find((e) => e.id === top.eventId) ?? responses.get(top.peerId)} verbose={verbose} reason={top.reason} />}
-      <StatusLine
-        turn={turn}
-        answered={answered.length}
-        gradersDone={[...matrix.keys()].filter((g) => graders.some((p) => p.id === g)).length}
-        graders={answered.filter((p) => !(turn.answersOnly ?? []).includes(p.id)).length}
-        writer={writer}
-        only={only}
-        stands={stands}
-        generating={peers.filter((p) => lateState(turn, p.id, responses.get(p.id))?.state === 'generating').map((p) => collapsedLabel(p))}
-        parked={parked}
-        research={isRunning(turn.status) && (!!turn.parked?.waitingOn.some((w) => w.long) || peers.some((p) => { const r = responses.get(p.id); return !!researching(r) || (!!p.long && r?.status === 'awaiting') }))}
-        {...(onCancel ? { onCancel: () => onCancel(turn.id) } : {})}
-      />
-      {!cleanview && <PhaseLines events={events} running={isRunning(turn.status)} legs={turn.legs} />}
-      {!cleanview && events.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <div className="font-mono text-[11px] text-muted-foreground">audit · {events.length} calls in send order</div>
-          {events.map((e) => (
-            <AuditCard key={e.id} event={e} turn={turn} events={events} peer={peerById(turn, targets.get(e.id) ?? e.from.peerId)} />
+      {judges.map((l, i) => (
+        <Gray key={i}>{l}</Gray>
+      ))}
+      <Fold line={`${plural(steps.length, 'call')} for the grading`}>{() => <Calls parts={parts} events={steps} />}</Fold>
+    </div>
+  )
+}
+
+/** §13.9: why the turn is partial (no judge saw a file, one seat alone saw it): the backend's lines as written. */
+function PartialNote({ parts }: { parts: TurnParts }) {
+  const lines = partialLines(parts.turn, parts.turn.events)
+  if (!lines.length) return null
+  return (
+    <div role="note">
+      {lines.map((l, i) => (
+        <Gray key={i}>{shownText(l)}</Gray>
+      ))}
+    </div>
+  )
+}
+
+/** Who wrote the combined answer, from which call, and what there is to say about that. */
+function synthesisOf(parts: TurnParts) {
+  const { turn, targets } = parts
+  const { events } = turn
+  // The synthesis call, not a surrogate's brief (§13.8): the brief is shown above the output. A
+  // bridge seat writes its own (§14.7c) and has no brief; the call the turn records wins.
+  const seatOf = (e: EventView) => peerById(turn, targets.get(e.id) ?? e.from.peerId)
+  const recorded = turn.synthesis?.eventId ? events.find((e) => e.id === turn.synthesis!.eventId && e.step === 'synthesize') : undefined
+  const event = recorded ?? [...events].reverse().find((e) => e.step === 'synthesize' && !isBrief(e, seatOf(e)))
+  const writer = peerById(turn, turn.synthesis?.writerPeerId ?? (event ? targets.get(event.id) ?? event.from.peerId : undefined))
+  const brief = turn.synthesis?.brief && { text: turn.synthesis.brief.text, model: shownModel(turn.synthesis.brief.model) }
+  // A turn from before §14.7c, when the same-site judge wrote: read from the recorded call's `surrogate` only.
+  const writerJudge = event && writer && judgeWrote(event, writer) ? surrogateOf(event, writer) : undefined
+  const judge = writerJudge ? judgeLabel({ ...writer!.judge, ...writerJudge } as Parameters<typeof judgeLabel>[0]) : undefined
+  const stoodIn = writerStoodIn(turn, events)
+  const nameOf = (id: string) => seatName(turn, parts.responses, id)
+  // The chosen writer's call failed and the next ranked seat wrote (substitution reason 'error').
+  const failed = writersFailed(turn).filter((id) => id !== stoodIn?.winner)
+  const failedNote = failed.length ? `${failed.map(nameOf).join(' and ')}, whose call${failed.length > 1 ? 's' : ''} failed` : undefined
+  // §13.4: the rank-1 seat was passed over as writer: it cannot see every ranked answer (reason 'outputs').
+  const passed = writerPassedOver(turn)
+  const notes = [
+    passed && writer ? passedOverText(nameOf(passed.seat), nameOf(writer.id), passed.detail) : '',
+    stoodIn
+      ? `wrote instead of ${nameOf(stoodIn.winner)}, which ${stoodIn.why}${failedNote ? `, and of ${failedNote}` : ''}`
+      : failedNote
+        ? `wrote instead of ${failedNote}`
+        : !turn.partial?.length && event && unseenOnCall(event, turn).length
+          ? `the writer ${unseenText(unseenOnCall(event, turn))!.replace(/^cannot/, 'could not')}`
+          : '',
+    judge ? `written by its judge (${judge})` : '',
+  ].filter(Boolean)
+  return { event, writer, brief, notes }
+}
+
+/** The files to use, under the final answer: its own, or those of the answer it builds on, in one line each. */
+function UsefulFiles({ parts }: { parts: TurnParts }) {
+  const { artifacts, peerId } = filesToUse(parts.turn, parts.responses)
+  if (!artifacts.length) return null
+  return (
+    <>
+      <Files artifacts={artifacts} lines={!!peerId} />
+      {peerId && <Gray>{artifacts.length === 1 ? 'made' : 'all made'} by {seatName(parts.turn, parts.responses, peerId)}</Gray>}
+    </>
+  )
+}
+
+/** The end of a turn: the framed answer, or in one line why there is none; how it was made is behind a line. */
+function EndRow({ parts, item, since }: { parts: TurnParts; item: Extract<Item, { kind: 'end' }>; since?: number }) {
+  const { turn, verbose } = parts
+  // One agent asked, one answer: its own card says it all.
+  if (item.how === 'plain' && turn.council.peers.length === 1) return null
+  const made = (
+    <Fold line={madeLine(turn, turn.events, parts.matrix)}>
+      {() => (
+        <>
+          {item.how !== 'final' && <PartialNote parts={parts} />}
+          <Phases parts={parts} />
+          <Calls parts={parts} events={turn.events} />
+        </>
+      )}
+    </Fold>
+  )
+  if (item.how === 'final') {
+    const { event, writer, brief, notes } = synthesisOf(parts)
+    const text = turn.synthesis!.text
+    const artifacts = turn.synthesis!.artifacts
+    return (
+      <div data-joined="end" className="mt-5 rounded-xl border-2 border-foreground p-4 select-text @xl:p-5">
+        <div className="mb-3 flex flex-wrap items-start gap-x-2 gap-y-1 text-[15px] leading-6">
+          <AgentLabel peer={writer} event={event} verbose={verbose} />
+          <span className="text-muted-foreground">{combinedLine(turn.ranking?.length ?? 0)}</span>
+          <span className="ml-auto shrink-0 text-[13px] text-muted-foreground tabular-nums">
+            <span className="hidden @xl:inline">{wallTime(item.at)} · </span>
+            {since != null && span(item.at - since)}
+          </span>
+        </div>
+        {brief && (
+          <Fold line={`the brief it worked from, by ${brief.model}`}>
+            {() => (
+              <div className="rounded-md border border-border px-3 py-2">
+                <Prose text={brief.text} className="text-sm leading-relaxed" />
+                <CopyButton text={brief.text} label="brief" />
+              </div>
+            )}
+          </Fold>
+        )}
+        {text && <Prose text={text} className="text-base leading-7" />}
+        <UsefulFiles parts={parts} />
+        {notes.map((n) => (
+          <Gray key={n}>{n}</Gray>
+        ))}
+        {event && <Notes parts={parts} peer={writer} event={event} />}
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">{made}</div>
+          <span className="mt-2"><CopyButton text={outputCopy(text, artifacts)} label="synthesis" /></span>
+        </div>
+      </div>
+    )
+  }
+  const top = peerById(turn, turn.stands?.peerId ?? turn.ranking?.[0]?.peerId)
+  const line =
+    item.how === 'stands' ? <>The answer from <AgentLabel peer={top} event={parts.responses.get(top?.id ?? '')} verbose={verbose} /> stands: no agent here could see every answer and combine them</>
+    : item.how === 'only' ? <>Only <AgentLabel peer={top} event={parts.responses.get(top?.id ?? '')} verbose={verbose} /> gave an answer that can be used, so nothing was graded or combined</>
+    : item.how === 'unjudged' ? `Not graded: ${turn.unjudged}`
+    : item.how === 'stopped' ? 'You stopped this. What had come in stays'
+    : item.how === 'failed' ? `This ended early: ${turn.error ?? 'the turn failed'}`
+    : undefined
+  return (
+    <div data-joined="end" className="py-4">
+      {line && (
+        <div className="text-[15px] leading-7" {...(item.how === 'stands' ? { title: turn.stands!.reason } : {})}>
+          {line}
+        </div>
+      )}
+      {item.how === 'stands' && <UsefulFiles parts={parts} />}
+      {made}
+    </div>
+  )
+}
+
+const secs = (n: number) => `${n < 10_000 ? (n / 1000).toFixed(1) : Math.round(n / 1000)} s`
+
+/** One line per pipeline step: calls, model-calling loops, tool calls, and wall time. */
+function Phases({ parts, now }: { parts: TurnParts; /** While the turn runs. */ now?: number }) {
+  const rows = phases(parts.turn.events)
+  const legs = parts.turn.legs
+  return (
+    <div className="flex flex-col font-mono text-[11px] text-muted-foreground">
+      {rows.map((r) => {
+        const end = r.open && now != null ? now : r.last
+        return (
+          <div key={r.step}>
+            {r.step} · {plural(r.calls, 'call')} · {plural(r.loops, 'loop')} · {plural(r.tools, 'tool')} · {r.first != null && end != null ? secs(end - r.first) : '—'}
+            {r.bridge && ` · ${splitText(r.bridge)}`}
+          </div>
+        )
+      })}
+      {legs != null && legs > 1 && <div>{legs} legs</div>}
+    </div>
+  )
+}
+
+function useTick(on: boolean) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(id)
+  }, [on])
+  return now
+}
+
+/** One line of work: who, its latest step, and the time since go. Opened: what it has written so far and every step. */
+function WorkRow({ parts, work, council, since, now }: { parts?: TurnParts; work: Work; council: { peers: Peer[] }; since?: number; now: number }) {
+  const id = work.kind === 'grading' ? undefined : work.peerId
+  // A line left open joins open: the answer's card, or the grading's, starts as its line of work was. A line
+  // closed again is forgotten, so the card starts as it would have.
+  const fold = !parts || work.kind === 'writing' ? undefined : `${parts.turn.id}/${work.kind === 'grading' ? 'graded' : `a:${work.peerId}`}`
+  const [open, setOpen] = useState(() => (fold ? foldOf(fold) === true : false))
+  const peer = council.peers.find((p) => p.id === id)
+  const e = work.kind === 'grading' ? undefined : (work.event as EventView | undefined)
+  const long = researching(e)
+  return (
+    <div className="py-2.5">
+      <Row
+        open={open}
+        onToggle={() => {
+          if (fold) setFold(fold, open ? undefined : true)
+          setOpen(!open)
+        }}
+        label={work.kind === 'grading' ? <span className="text-[15px] leading-6">Grading</span> : <AgentLabel peer={peer} event={e} verbose={parts?.verbose ?? false} />}
+        says={work.text}
+        live
+        {...(since != null ? { took: Math.max(0, now - since) } : {})}
+      >
+        {work.kind === 'grading' ? (
+          parts && <Grades parts={parts} />
+        ) : (
+          <div className="mt-2 select-text">
+            {long && <Gray>{researchingText(long)}</Gray>}
+            {e?.awaiting?.note && <Gray>{e.awaiting.note}</Gray>}
+            {askedRows(e).map((a, i) => <Gray key={i}>{a.text}</Gray>)}
+            {e?.response.text ? <Prose text={e.response.text} className="text-[15px] leading-6 text-muted-foreground" /> : <Gray>nothing written yet</Gray>}
+            <Steps event={e} />
+            {parts && <div className="mt-2 flex flex-col gap-1.5"><Calls parts={parts} events={work.kind === 'writing' ? parts.turn.events.filter((x) => x.step === 'synthesize') : callsOf(parts, work.peerId)} /></div>}
+          </div>
+        )}
+      </Row>
+    </div>
+  )
+}
+
+/** Under everything that has joined: what the reader waits for and a line per agent at work. */
+function WorkZone({ parts, story, council, since }: { parts?: TurnParts; story: Story; council: { peers: Peer[] }; since?: number }) {
+  const now = useTick(true)
+  const turn = parts?.turn
+  const running = !turn || isRunning(turn.status)
+  const parked = turn && parkedView(turn, turn.events, (id) => { return seatName(turn, parts!.responses, id) })
+  return (
+    <div data-work className="pt-4">
+      {story.waiting && <div role="status" className="mb-1.5 text-[15px] leading-6">{story.waiting}</div>}
+      {story.work.map((w) => (
+        <WorkRow key={w.key} work={w} council={council} now={now} {...(parts ? { parts } : {})} {...(since != null ? { since } : {})} />
+      ))}
+      {running && (
+        <div className="mt-2 flex flex-col gap-2 text-[13px] leading-5 text-muted-foreground">
+          {turn && <div>You can close this page. The answer will be here when you come back.</div>}
+          {parts && turn && turn.events.length > 0 && (
+            <Fold line={`${plural(turn.events.length, 'call')} so far`}>
+              {() => (
+                <>
+                  {parked && (
+                    <Gray>
+                      {parked.text}
+                      {parked.wakeAt != null ? `; checks again by itself at ${clock(parked.wakeAt)}${parked.wakeAt > now ? ` (in ${fmtDuration(parked.wakeAt - now)})` : ''}` : ''}
+                    </Gray>
+                  )}
+                  <Phases parts={parts} now={now} />
+                  <Calls parts={parts} events={turn.events} />
+                </>
+              )}
+            </Fold>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A turn as the page tells it, worked out once for its block, the bar and the results that move. */
+interface Told {
+  parts: TurnParts
+  story: Story
+  placed: Placed
+}
+
+function useTold(turns: TurnView[], verbose: boolean, cleanview: boolean): Told[] {
+  const stories = useMemo(
+    () =>
+      turns.map((turn) => {
+        const { events } = turn
+        const matrix = gradeMatrix(turn, events)
+        // Its calls are not here yet: nothing is said about any agent.
+        const story: Story = turn.loading ? { items: [], work: [] } : storyOf(turn, events, matrix)
+        return { turn, matrix, story, responses: responsesOf(turn, events) as Map<string, EventView>, targets: targetPeers(turn, events) }
+      }),
+    [turns],
+  )
+  return useMemo(() => {
+    const placed = placeLate(stories.map((s) => ({ startedAt: ms(s.turn.startedAt), story: s.story })))
+    return stories.map(({ story, ...rest }, i) => ({ story, placed: placed[i]!, parts: { ...rest, verbose, cleanview } }))
+  }, [stories, verbose, cleanview])
+}
+
+/** In place of a line of work whose result joined under a later prompt: as high as that line, so nothing below moves. */
+function MovedRow({ parts, item, to, onGo }: { parts: TurnParts; item: Extract<Item, { kind: 'answer' }>; to: number; onGo: () => void }) {
+  return (
+    <div data-moved={item.key} className="py-2.5">
+      <Row open={false} onToggle={onGo} label={<AgentLabel peer={peerById(parts.turn, item.peerId)} event={item.event as EventView | undefined} verbose={parts.verbose} />} says={`came later: see under P${to}`} at={item.at} />
+    </div>
+  )
+}
+
+function TurnBlock({ told, n, room, unfinished, reveal }: { told: Told[]; /** Its place in the conversation, from 0. */ n: number; room?: number; unfinished: number[]; reveal: (turn: string, to?: { part?: string }) => void }) {
+  const { parts, story, placed } = told[n]!
+  const { turn } = parts
+  const since = ms(turn.startedAt)
+  // Its calls are not here yet: nothing is said about any agent, or a finished one would first read as silent.
+  if (turn.loading)
+    return (
+      <section data-turn={turn.id} className="@container" {...(room ? { style: { minHeight: room } } : {})}>
+        <PromptBlock prompt={turn.prompt} attachments={turn.attachments ?? []} turn={turn} unfinished={unfinished} {...(since != null ? { at: since } : {})} />
+        {turn.status === 'queued' || turn.status === 'responding' ? (
+          <WorkZone story={startingStory(turn.council.peers)} council={turn.council} {...(since != null ? { since } : {})} />
+        ) : (
+          <div className="pt-4 text-[13px] text-muted-foreground">opening…</div>
+        )}
+      </section>
+    )
+  const paler = !!turn.synthesis && turn.status === 'done'
+  // Results of earlier prompts stand where they came in this one.
+  const rows: { item: Item; guest?: number }[] = placed.items.map((item) => ({ item }))
+  for (const g of placed.guests) {
+    const i = rows.findIndex((r) => r.item.at > g.item.at)
+    rows.splice(i < 0 ? rows.length : i, 0, { item: g.item, guest: g.turn })
+  }
+  const time = since != null ? { since } : {}
+  return (
+    <section data-turn={turn.id} className="@container" {...(room ? { style: { minHeight: room } } : {})}>
+      <PromptBlock prompt={turn.prompt} attachments={turn.attachments ?? []} turn={turn} unfinished={unfinished} {...(since != null ? { at: since } : {})} />
+      {rows.map(({ item: i, guest }) =>
+        guest != null && i.kind === 'answer' ? (
+          <AnswerRow key={`${told[guest]!.parts.turn.id}/${i.key}`} parts={told[guest]!.parts} item={i} first={false} paler={false} from={guest + 1} {...(ms(told[guest]!.parts.turn.startedAt) != null ? { since: ms(told[guest]!.parts.turn.startedAt)! } : {})} />
+        ) : i.kind === 'answer' ? (
+          <AnswerRow key={i.key} parts={parts} item={i} first={i.key === story.first} paler={paler} {...time} />
+        ) : i.kind === 'graded' ? (
+          <GradedRow key={i.key} parts={parts} at={i.at} />
+        ) : (
+          <EndRow key={i.key} parts={parts} item={i} {...time} />
+        ),
+      )}
+      {(story.work.length > 0 || story.waiting) && <WorkZone parts={parts} story={story} council={turn.council} {...time} />}
+      {placed.moved.length > 0 && (
+        <div className={story.work.length ? '' : 'pt-4'}>
+          {placed.moved.map((m) => (
+            <MovedRow key={m.item.key} parts={parts} item={m.item} to={m.turn + 1} onGo={() => reveal(told[m.turn]!.parts.turn.id, { part: `[data-joined="${turn.id}/${m.item.key}"]` })} />
           ))}
         </div>
       )}
@@ -768,7 +722,17 @@ function TurnBlock({ turn, cleanview, verbose, onCancel }: { turn: TurnView; cle
   )
 }
 
-/** The conversation: each turn's clean layer, then (cleanview off) its calls in seq order. */
+/** The prompt is on its way: the same lines as the turn will have, all starting. */
+function PendingBlock({ pending, room, unfinished }: { pending: PendingPrompt; room?: number; unfinished: number[] }) {
+  return (
+    <section data-turn="pending" className="@container" {...(room ? { style: { minHeight: room } } : {})}>
+      <PromptBlock prompt={pending.prompt} attachments={pending.attachments} turn="pending" unfinished={unfinished} at={pending.at} />
+      <WorkZone story={startingStory(pending.peers)} council={{ peers: pending.peers }} since={pending.at} />
+    </section>
+  )
+}
+
+/** The conversation: the bar that stays in view, then each turn's story, in clock order. */
 export function Transcript({
   turns,
   pending,
@@ -780,6 +744,7 @@ export function Transcript({
   turns: TurnView[]
   pending: PendingPrompt | null
   error: string | null
+  /** On: the calls behind the folds stay hidden. */
   cleanview: boolean
   /** Expanded chip mode, shared with the council bar. */
   verbose?: boolean
@@ -788,26 +753,44 @@ export function Transcript({
 }) {
   // §13.9: a later turn's calls carry earlier turns' files in the history; their audit cards find them here.
   const files = useMemo(() => filesOfTurns(turns), [turns])
+  const told = useTold(turns, verbose, cleanview)
+  const root = useRef<HTMLDivElement>(null)
+  const { room, seen, reveal } = useView(root, `${turns.map((t) => t.id).join()}|${pending ? 'pending' : ''}`)
+  // A conversation opened again shows its last prompt. The calls of the earlier ones arrive after their turns and make
+  // them longer, so it is brought back there until all are in, or the reader takes over.
+  const placed = useRef(false)
+  useLayoutEffect(() => {
+    if (pending) placed.current = true
+    const last = turns.at(-1)
+    if (placed.current || !last || !room) return
+    reveal(last.id, { at: 'once' })
+    if (!turns.some((t) => t.loading)) placed.current = true
+  }, [turns, pending, room, reveal])
+  // A prompt just sent goes to the top of the view: nothing has to be scrolled to see what joins.
+  const sending = !!pending
+  useLayoutEffect(() => {
+    if (sending) reveal('pending')
+  }, [sending, reveal])
+  const lastRoom = (last: boolean) => (last && room ? { room } : {})
+  const before = (n: number, at: number | undefined) => unfinishedBefore(turns.slice(0, n), at)
   return (
     <PromptFilesContext.Provider value={files}>
-    <div data-private className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-3 pt-20 pb-8 sm:px-4">
-      {turns.map((t) => (
-        <TurnBlock key={t.id} turn={t} cleanview={cleanview} verbose={verbose} {...(onCancel ? { onCancel } : {})} />
-      ))}
-      {pending && (
-        <section className="flex flex-col gap-3">
-          <PromptBubble prompt={pending.prompt} attachments={pending.attachments} turn="pending" />
-          <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <Streaming /> starting the council…
-          </div>
-        </section>
-      )}
-      {error && (
-        <div className="flex items-center gap-1.5 text-sm text-red-500">
-          <AlertTriangle size={14} /> {error}
+      <div ref={root} data-private className="@container" onWheel={() => { placed.current = true }} onTouchMove={() => { placed.current = true }}>
+        <ProgressBar turns={turns} stories={told.map((t) => t.story)} pending={pending} seen={seen} reveal={reveal} {...(onCancel ? { onCancel } : {})} />
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-12 px-3 pt-[var(--shell-air)] pb-8 sm:px-4 @3xl:max-w-[min(56rem,calc(100%-2*var(--shell-br)))]">
+          {turns.map((t, i) => (
+            <TurnBlock key={t.id} told={told} n={i} reveal={reveal} unfinished={before(i, ms(t.startedAt))} {...lastRoom(!pending && i === turns.length - 1)} />
+          ))}
+          {pending && <PendingBlock pending={pending} unfinished={before(turns.length, pending.at)} {...lastRoom(true)} />}
+          {error && (
+            <div className="flex items-center gap-1.5 text-sm text-foreground">
+              <AlertTriangle size={14} /> {error}
+            </div>
+          )}
         </div>
-      )}
-    </div>
+        {/* In a narrow panel the shell's round buttons at the foot get a strip of their own, so nothing is read under them. */}
+        <div data-foot aria-hidden className="sticky bottom-0 bg-background @3xl:hidden" style={{ height: 'var(--shell-foot)' }} />
+      </div>
     </PromptFilesContext.Provider>
   )
 }

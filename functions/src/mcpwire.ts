@@ -189,6 +189,12 @@ const audioPaidSchema = {
   measure: { type: 'boolean', description: 'kind audio with api in channel: true counts the part\'s tokens (free, answered in this call) and returns { tokens, estimatedCostUsd, budgetUsd, price }; nothing is asked of the model and no job is made.' },
   maxOutputTokens: { type: 'integer', minimum: 1, maximum: 65536, description: 'kind audio with api: the paid call\'s output limit (default 16384); also the output allowance in the cost estimate.' },
 } as const
+/** §15.25 a video made by a tool: need.out video with a maker, shape, prompt, spend and requestId (nothing is started without all of them; a video is never held, read it with get_run make_id). */
+const makeSchema = {
+  maker: { type: 'string', description: 'need.out video only: who makes it, named, never picked for you: openrouter/<model>, fal/<endpoint> or heygen/video-agent. A maker or setting not offered is refused with what is.' },
+  shape: { type: 'object', description: 'need.out video only: what to make: seconds, aspect (such as 16:9), resolution (such as 720p) and sound (true or false). Checked against the maker\'s own settings; the price rests on it.', properties: { seconds: { type: 'number' }, aspect: { type: 'string' }, resolution: { type: 'string' }, sound: { type: 'boolean' } }, additionalProperties: false },
+}
+
 /** §15.22 the general ask: `need` and its own `spend` (which replaces the video and audio ones; an ask with `need` takes no kind, channel, panel, level or accept). */
 const generalSchema = {
   need: {
@@ -222,7 +228,7 @@ const waitSchema = (base: McpBase, dflt: number) => ({
 })
 
 /** The tools as tools/list gives them; the descriptions say what each costs and how long it takes. */
-export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean; images?: boolean; video?: boolean; videoSub?: boolean; audio?: boolean; general?: boolean; noTools?: boolean; keep?: boolean }) {
+export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean; images?: boolean; video?: boolean; videoSub?: boolean; audio?: boolean; general?: boolean; make?: boolean; noTools?: boolean; keep?: boolean }) {
   const fallbackLine = o.fallback
     ? `subs: leave it out (or send "default") for ${ownerOrder()} (nous is Hermes Agent, opencode is OpenCode Go); or list the providers to try, in order. If one plan's allowance is used up, the next is tried, never anything off their subscriptions. surface: program (command-line programs on your bridge), web (chat sites) or either (default; a provider's program first).`
     : `Fallback across subscriptions is switched off now: subs names one of ${WEB_ORDER.join(', ')} (a web chat site), and leaving it out means ${firstWeb()}, the first web subscription in the owner's order ${ORDER}. surface may be web or either.`
@@ -259,6 +265,7 @@ export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean;
           ...(o.front && o.audio ? { kind: audioKind({ video: !!o.video }), ...audioSchema, ...(o.video ? {} : audioPaidSchema) } : {}),
           ...(o.front && o.video && o.videoSub ? { video: { ...videoSchema.video, properties: { ...videoSchema.video.properties, transcript: transcriptSchema } }, ...videoSubSchema, retryOf: retryOfSchema(!!(o.front && o.audio)) } : {}),
           ...(o.front && o.general ? generalSchema : {}),
+          ...(o.front && o.make ? makeSchema : {}),
           wait_seconds: waitSchema(o.base, MCP_DEFAULT_WAIT_S),
         },
         required: ['prompt'],
@@ -279,6 +286,7 @@ export function toolList(o: { fallback: boolean; base: McpBase; front?: boolean;
           run_id: { type: 'string', description: o.front ? 'The run_id ask or council returned ("<cid>/<tid>"). Give this or ask_id, not both.' : 'The run_id ask or council returned ("<cid>/<tid>").' },
           ...(o.front ? { ask_id: { type: 'string', description: 'The ask_id of a held batch ask (what ask returned instead of a run_id). Give this or run_id, not both.' } } : {}),
           ...(o.front && o.video ? { video_id: { type: 'string', description: 'The video_id of a video ask (kind video). Give this alone.' } } : {}),
+          ...(o.front && o.make ? { make_id: { type: 'string', description: 'The make_id of a video make (need.out video with a maker). Give this alone.' } } : {}),
           ...(o.front && o.audio ? { audio_id: { type: 'string', description: 'The audio_id of an audio ask (kind audio). Give this alone.' } } : {}),
           wait_seconds: waitSchema(o.base, 0),
         },
@@ -577,6 +585,27 @@ export function generalResult(v: Record<string, unknown>): ToolResult {
     return { content: [{ type: 'text', text: `${v.status === 'refused' ? 'refused on content grounds' : 'failed'} (${String(v.reason ?? 'no reason given')}): ${words}.${cost}${paid}` }], structuredContent: v, isError: true }
   }
   return { content: [{ type: 'text', text: `${String(v.status)}: this can take minutes. Call get_run with ${idKey} "${id}" later; do not ask again (that starts, and may pay for, a second ask).` }], structuredContent: v }
+}
+
+/**
+ * §15.25 a make, as a tool result: the file's address and measure once done, why not when refused or failed (and whether it may have been billed), or the id to read with get_run.
+ * A measure says its estimate and what would refuse it.
+ */
+export function makeResult(v: Record<string, unknown>): ToolResult {
+  if (v.measure === true) {
+    const refuse = Array.isArray(v.wouldRefuse) && v.wouldRefuse.length ? ` This would be refused now: ${(v.wouldRefuse as string[]).join('; ')}.` : ' Nothing would refuse it now.'
+    const est = typeof v.estimateUsd === 'number' ? `about $${v.estimateUsd.toFixed(4)} (${String(v.basis)})` : 'no price known'
+    return { content: [{ type: 'text', text: `${String(v.maker)} would cost ${est}.${refuse} Nothing was sent, reserved or counted.` }], structuredContent: v }
+  }
+  const id = String(v.make_id)
+  const cost = typeof v.costUsd === 'number' && v.costUsd > 0 ? ` It cost $${v.costUsd.toFixed(4)}${v.costComplete === false ? ' (a best reading)' : ''}${v.overEstimate === true ? ', over the estimate' : ''}${v.overCap === true ? ', over your cap' : ''}.` : ''
+  if (v.status === 'done') {
+    const f = v.file as { url?: string; seconds?: number; bytes?: number } | undefined
+    return { content: [{ type: 'text', text: f ? `[make ${id} done by ${String(v.answeredBy)}.${cost}] ${f.seconds !== undefined ? `${f.seconds} s, ` : ''}${f.bytes ?? '?'} bytes${f.url ? `, at ${f.url} (a link that lasts an hour; read again for a new one)` : ''}.` : `[make ${id} done by ${String(v.answeredBy)}.${cost}] The file is no longer stored; the record stays.` }], structuredContent: v }
+  }
+  const e = v.error as { message?: string; mayBeBilled?: boolean } | undefined
+  if (v.status === 'refused' || v.status === 'failed') return { content: [{ type: 'text', text: `make ${id} ${v.status === 'refused' ? 'was refused' : 'failed'}: ${e?.message ?? 'no reason given'}${e?.mayBeBilled ? ' (it may have been billed)' : ''}.${cost}` }], structuredContent: v, isError: true }
+  return { content: [{ type: 'text', text: `make ${id} is ${String(v.status)}: a video takes minutes. Call get_run with make_id "${id}" later; do not ask again (that would start and pay for a second video).` }], structuredContent: v }
 }
 
 /** §15.20 a measure as a tool result. */

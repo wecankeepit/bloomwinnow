@@ -32,26 +32,29 @@ const CouldNotLoad = ({ loaded }: { loaded: Loaded }) =>
     <Note>loading…</Note>
   ) : null
 
-/** Opens the bytes in a new tab (Storage URLs are cross-origin, so `download` may be ignored). */
+/** Opens the bytes in a new tab (Storage URLs are cross-origin, so `download` may be ignored); rejects with the reason in words. */
+export async function saveArtifact(a: Artifact): Promise<void> {
+  let url: string
+  try {
+    url = await artifactUrl(a)
+  } catch (e) {
+    throw isStaleChunk(e) ? (e as Error).message : ((e as { code?: string })?.code?.replace(/^storage\//, '') ?? 'could not load')
+  }
+  const l = document.createElement('a')
+  l.href = url
+  l.download = downloadName(a)
+  l.target = '_blank'
+  l.rel = 'noopener noreferrer'
+  l.click()
+}
+
 function DownloadButton({ a, label }: { a: Artifact; label?: string }) {
   const [err, setErr] = useState<string>()
   return (
     <span className="flex items-center gap-1.5">
       <button
         type="button"
-        onClick={() =>
-          artifactUrl(a).then(
-            (url) => {
-              const l = document.createElement('a')
-              l.href = url
-              l.download = downloadName(a)
-              l.target = '_blank'
-              l.rel = 'noopener noreferrer'
-              l.click()
-            },
-            (e) => setErr(isStaleChunk(e) ? (e as Error).message : ((e as { code?: string })?.code?.replace(/^storage\//, '') ?? 'could not load')),
-          )
-        }
+        onClick={() => void saveArtifact(a).catch(setErr)}
         className="flex items-center gap-1 rounded border border-border px-1.5 py-0.5 hover:bg-muted"
         title={`download ${downloadName(a)}`}
       >
@@ -147,13 +150,13 @@ function checkDecodes(img: HTMLImageElement, fail: () => void) {
 
 /** The record and the download stay; only the in-place view is replaced. */
 const Undecodable = ({ a }: { a: Artifact }) => (
-  <Note tone="text-amber-500">
+  <Note tone="text-foreground">
     <FileWarning size={12} /> this file {a.invalid ?? `is not a decodable ${NOUN[a.kind] ?? a.kind}`}; the record and the download above are kept
   </Note>
 )
 
 /** Media and PDFs: loaded from Storage by path, shown in place; a failure keeps the record. */
-function MediaBody({ a }: { a: Artifact }) {
+export function MediaBody({ a }: { a: Artifact }) {
   // The bytes arrived but no decoder accepts them (a file with a valid signature and a broken body).
   const [broken, setBroken] = useState(false)
   const loaded = useArtifactUrl(a, !broken)
@@ -194,7 +197,7 @@ export function ArtifactView({ artifact: a, sentAs, prompt }: { artifact: Artifa
           </span>
         )}
         {sentAs && <span title="the form it took on the wire">as {sentAs.as}</span>}
-        {sentAs?.altered && <span className="text-amber-500" title="the bytes sent differ from the stored artifact">altered: {sentAs.altered}</span>}
+        {sentAs?.altered && <span className="text-foreground" title="the bytes sent differ from the stored artifact">altered: {sentAs.altered}</span>}
         <span className="font-semibold text-foreground" title={kindLabel(a) !== a.kind ? `stored as ${a.kind} (${a.mime})` : undefined}>
           {kindLabel(a)}
         </span>
@@ -212,7 +215,7 @@ export function ArtifactView({ artifact: a, sentAs, prompt }: { artifact: Artifa
         </span>
       </figcaption>
       {a.lost ? (
-        <Note tone="text-amber-500">
+        <Note tone="text-foreground">
           <FileWarning size={12} /> not kept: {a.lost}. The record stays; {prompt ? 'the seats were told the file was missing' : 'judges were told it was missing'}.
         </Note>
       ) : a.invalid ? (
@@ -243,7 +246,7 @@ export function ArtifactList({ artifacts }: { artifacts?: Artifact[] }) {
         <ArtifactView key={a.id} artifact={a} />
       ))}
       {missed && (
-        <Note tone="text-amber-500">
+        <Note tone="text-foreground">
           <FileWarning size={12} /> {missed}
         </Note>
       )}

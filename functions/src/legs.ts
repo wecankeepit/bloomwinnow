@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { ChatResult } from './oaistream.js'
-import type { ChatMessage, Event, EventStep } from './run-types.js'
+import type { ChatMessage, Event, EventStep, Turn } from './run-types.js'
 
 /** Thrown out of waits when the leg parks; never recorded as a failure. */
 export class Parked extends Error {
@@ -80,6 +80,18 @@ export class ArrivalGate {
     this.waiters = []
     for (const r of w) r()
   }
+}
+
+type DroppedSeat = NonNullable<Turn['dropped']>[number]
+
+/**
+ * §5 a dropped seat as the turn records it: `after`, how many answers had joined before it, is its place on the
+ * page. A later leg that comes to the same drop keeps the first entry's place, so arrayUnion adds nothing.
+ */
+export function dropEntry(recorded: Turn['dropped'], d: Omit<DroppedSeat, 'after'>, joined: number): DroppedSeat {
+  const had = recorded?.find((x) => x.peerId === d.peerId && x.eventId === d.eventId)
+  const after = had ? had.after : joined
+  return { ...d, ...(after != null ? { after } : {}) }
 }
 
 /** A finished event as the call result (the parts the pipeline reads). */

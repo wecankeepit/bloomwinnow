@@ -4,6 +4,7 @@
  */
 import { troubleOf as classify, type ChatResult, type Trouble } from './oaistream.js'
 import { CASCADE, FREE_IDS, HOSTS, isHost, sentMaxTokens, type Source } from './sources.js'
+import { proven } from './pick.js'
 
 /** The 2-hour cooldown after a source rate-limited (§10.1). */
 export const COOLDOWN_MS = 2 * 60 * 60 * 1000
@@ -37,6 +38,7 @@ export function troubleCooldown(host: string, trouble: Trouble | undefined): num
 
 /** A per-minute limit's window resets within this. */
 export const MINUTE_COOLDOWN_MS = 60_000
+const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * A 429 for a per-minute limit. Groq names the limit: "on tokens per minute (TPM)", "on
@@ -45,20 +47,27 @@ export const MINUTE_COOLDOWN_MS = 60_000
  */
 export const perMinuteLimit = (error: string | undefined) => /\bper minute\b/i.test(error ?? '')
 
-/** Groq's wait in a 429's text: "Please try again in 7.66s", "in 1m2.5s", "in 450ms". */
+/** Google's 429 for a day's limit: "Generate content requests per day limit exceeded on Free Tier". */
+const perDayLimit = (error: string | undefined) => /\bper day\b/i.test(error ?? '')
+
+/** The wait in a 429's text. Groq: "Please try again in 7.66s", "in 1m2.5s", "in 450ms"; Google: "Please retry in 57.794076064s", "in 1h30m32.118545441s". */
 export function waitFromText(error: string | undefined): number | undefined {
-  const m = /try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)(ms|s))?\b/i.exec(error ?? '')
-  if (!m || (!m[1] && !m[2])) return undefined
-  const ms = Number(m[1] ?? 0) * 60_000 + (m[2] ? Number(m[2]) * (m[3] === 'ms' ? 1 : 1000) : 0)
+  const m = /(?:try again|retry) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s))?\b/i.exec(error ?? '')
+  if (!m) return undefined
+  const ms = Number(m[1] ?? 0) * 3_600_000 + Number(m[2] ?? 0) * 60_000 + (m[3] ? Number(m[3]) * (m[4] === 'ms' ? 1 : 1000) : 0)
   return ms > 0 ? Math.ceil(ms) : undefined
 }
 
 /**
  * How long a failed call cools its (host, model). A 429 on a per-minute limit cools only
  * until the window resets: the host's retry-after, else the wait in its message, else 60 s
- * (at least 1 s, never more than the host's 429 cooldown). Everything else: troubleCooldown.
+ * (at least 1 s, never more than the host's 429 cooldown). Google's limit for a day cools until
+ * its day starts again (08:00 UTC in winter), as its message says. Everything else: troubleCooldown.
  */
 export function cooldownAfter(host: string, trouble: Trouble | undefined, error?: string, retryAfterMs?: number): number {
+  if (trouble === 'rate-limited' && host === 'aistudio.google.com' && perDayLimit(error)) {
+    return Math.min(waitFromText(error) ?? cooldownFor(host), DAY_MS)
+  }
   if (trouble === 'rate-limited' && perMinuteLimit(error)) {
     const wait = retryAfterMs ?? waitFromText(error) ?? MINUTE_COOLDOWN_MS
     return Math.min(Math.max(wait, 1000), cooldownFor(host))
@@ -330,8 +339,9 @@ export function chooseSubstitute<T extends Rankable>(
   const score = (e: Rankable) => e.iq ?? -1
   const ties = at > 0 ? ranked.slice(0, at).filter((e) => score(e) === score(ranked[at]!)) : []
   const next = [...ranked.slice(at + 1), ...ties]
-  // One that mostly fails is asked when no other will do: every failed ask is time a visitor waits.
-  for (const e of [...next.filter((x) => !mostlyFails(x)), ...next.filter(mostlyFails)]) if (!exclude.has(e.id) && usable(e)) return e
+  // Every failed ask is time a visitor waits: first those that have shown they answer (pick.ts), then those not yet known, and one that mostly fails when no other will do.
+  const place = (e: T) => (proven(e) ? 0 : mostlyFails(e) ? 2 : 1)
+  for (const e of [0, 1, 2].flatMap((p) => next.filter((x) => place(x) === p))) if (!exclude.has(e.id) && usable(e)) return e
   return undefined
 }
 

@@ -123,8 +123,18 @@ export const worth = (x: ModelEntry): number => (x.iq != null ? 0.5 + Math.min(x
 /** Best worth first, then more ok answers, then more admitted free sources. */
 export const byWorth = (a: ModelEntry, b: ModelEntry): number => worth(b) - worth(a) || okAnswers(b) - okAnswers(a) || freeSources(b).length - freeSources(a).length
 
-/** @free order (§10.2): free-anywhere models by what they are worth (`worth`). */
-export const rankFreeAnywhere = <T extends ModelEntry>(pool: T[]): T[] => pool.filter(freeAnywhere).sort(byWorth)
+/** This many good answers in the last 7 days, and more of them than errors, before a free model is asked first. */
+export const LEAD_MIN_ANSWERS = 10
+export const proven = (x: { live?: { okAnswers: number; errors: number } }): boolean => !!x.live && x.live.okAnswers >= LEAD_MIN_ANSWERS && x.live.okAnswers > x.live.errors
+
+export function freeInOrder<T extends ModelEntry>(free: T[]): T[] {
+  const list = [...free].sort(byWorth)
+  const lead = list.filter(proven).slice(0, 2)
+  return [...lead, ...list.filter((x) => !lead.includes(x))]
+}
+
+/** @free order (§10.2): free-anywhere models by what they are worth (`worth`), two proven ones first. */
+export const rankFreeAnywhere = <T extends ModelEntry>(pool: T[]): T[] => freeInOrder(pool.filter(freeAnywhere))
 
 /** Evidence floor for live rates: fewer recorded calls than this say nothing. */
 export const LIVE_MIN_CALLS = 4

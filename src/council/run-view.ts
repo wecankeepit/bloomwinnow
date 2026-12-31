@@ -88,6 +88,8 @@ function graderOf(e: Ev, events: Ev[]): string | undefined {
   return undefined
 }
 
+export const ownGradeLeftOut = (ranking: Turn['ranking'], grader: string, receiver: string): boolean => grader === receiver && !!ranking && !ranking.find((r) => r.peerId === receiver)?.grades[grader]
+
 export function gradeMatrix(turn: Turn, events: Ev[]): Matrix {
   const m: Matrix = new Map()
   const col = (g: string) => m.get(g) ?? m.set(g, new Map()).get(g)!
@@ -116,7 +118,7 @@ export function gradeMatrix(turn: Turn, events: Ev[]): Matrix {
   for (const r of turn.ranking ?? []) {
     for (const [grader, grade] of Object.entries(r.grades)) {
       const c = col(grader)
-      if (!c.has(r.peerId)) c.set(r.peerId, { grade, selfGrade: false })
+      if (!c.has(r.peerId)) c.set(r.peerId, { grade, selfGrade: grader === r.peerId })
       // §13.3: the ranking also names graders who saw this output only in part.
       if (r.partial?.includes(grader)) c.get(r.peerId)!.partial = true
     }
@@ -162,9 +164,10 @@ export function gradeFailText(e: Pick<RunEvent, 'error'> & { bridge?: Pick<NonNu
   return msg || 'the bridge gave no reason'
 }
 
-export function gradeGaps(turn: Pick<Turn, 'status' | 'skipped' | 'council'>, events: Ev[], graders: Peer[], matrix: Matrix): GradeGap[] {
+export function gradeGaps(turn: Pick<Turn, 'status' | 'skipped' | 'council'>, events: Ev[], graders: Peer[], matrix: Matrix, named?: (id: string) => string): GradeGap[] {
   if (turn.status !== 'synthesizing' && turn.status !== 'done' && turn.status !== 'error') return []
   const name = (id: string) => {
+    if (named) return named(id)
     const p = peerById(turn, id)
     return p ? collapsedLabel(p) : id
   }

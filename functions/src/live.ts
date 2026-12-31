@@ -4,7 +4,9 @@
  * which the probe in catalog.ts cannot see. Pure aggregation; catalog.ts does the queries.
  */
 
+import { ANSWERS_IN_LINE, GRADES_IN_LINE } from './cadence.js'
 import { troubleOf } from './oaistream.js'
+import { isHost } from './sources.js'
 
 /**
  * "Rate-limited" here means any failure that says the host is not serving the model now:
@@ -27,9 +29,13 @@ export interface LiveEvent {
   host?: string
   error?: string
   sentAtMs: number
+  receivedAtMs?: number
   /** parsed.gate on gate events. */
   gate?: { peerId?: string; forEventId?: string; kind?: string }
 }
+
+/** One id's stats, with the seconds each of its okAnswers took on a free source: mergeLive makes the entry's median of them, and the list itself is never stored. */
+export type ModelLive = LiveStats & { answerS?: number[] }
 
 /** turnPath → (peerId → model id), from each turn's council snapshot. */
 export type TurnCouncils = Map<string, Map<string, string>>
@@ -42,10 +48,11 @@ const COUNTED = new Set(['respond', 'grade', 'synthesize', 'gate', 'extract'])
  * inside the window ("timeout: …") is the model's and counts.
  */
 const WINDOW_CUT = /^\w+ window \(\d+ s\) closed\b/
+const notTheModels = (error: string | undefined): boolean => !!error && (WINDOW_CUT.test(error) || error.startsWith(ANSWERS_IN_LINE) || error.startsWith(GRADES_IN_LINE))
 const NOT_AN_ANSWER = new Set(['question', 'refusal', 'empty'])
 
-export function aggregateLive(events: LiveEvent[], councils: TurnCouncils): Map<string, LiveStats> {
-  const out = new Map<string, LiveStats>()
+export function aggregateLive(events: LiveEvent[], councils: TurnCouncils): Map<string, ModelLive> {
+  const out = new Map<string, ModelLive>()
   if (!events.length) return out
   const asOf = new Date(Math.max(...events.map((e) => e.sentAtMs))).toISOString()
   const stats = (model: string) => {
@@ -68,7 +75,7 @@ export function aggregateLive(events: LiveEvent[], councils: TurnCouncils): Map<
       const model = councils.get(e.turnPath)?.get(e.gate.peerId)
       if (model) stats(model).refusals++
     }
-    if (COUNTED.has(e.step) && e.model && !(e.status === 'error' && e.error && WINDOW_CUT.test(e.error))) {
+    if (COUNTED.has(e.step) && e.model && !(e.status === 'error' && notTheModels(e.error))) {
       const s = stats(e.model)
       const host = hostKey(e.host)
       s.sources ??= {}
@@ -85,7 +92,11 @@ export function aggregateLive(events: LiveEvent[], councils: TurnCouncils): Map<
           if (!h.lastRateLimitedAt || at > h.lastRateLimitedAt) h.lastRateLimitedAt = at
         }
       }
-      if (e.step === 'respond' && e.status === 'ok' && !turnedAway.has(`${e.turnPath}/${e.id}`)) s.okAnswers++
+      if (e.step === 'respond' && e.status === 'ok' && !turnedAway.has(`${e.turnPath}/${e.id}`)) {
+        s.okAnswers++
+        // Only a free source's times: the same model on a subscription or in a harness takes as long as those do.
+        if (e.receivedAtMs && e.receivedAtMs > e.sentAtMs && isHost(host)) (s.answerS ??= []).push((e.receivedAtMs - e.sentAtMs) / 1000)
+      }
     }
   }
 
@@ -106,8 +117,9 @@ export function hostKey(host: string | undefined): string {
  * and its sources' host ids, each counted once): top-level counts summed, per-host counts
  * merged. Undefined when none of the ids had calls.
  */
-export function mergeLive(ids: string[], live: Map<string, LiveStats>): LiveStats | undefined {
+export function mergeLive(ids: string[], live: Map<string, ModelLive>): LiveStats | undefined {
   let out: LiveStats | undefined
+  const answerS: number[] = []
   for (const id of new Set(ids)) {
     const s = live.get(id)
     if (!s) continue
@@ -117,6 +129,7 @@ export function mergeLive(ids: string[], live: Map<string, LiveStats>): LiveStat
     out.rateLimited += s.rateLimited
     out.refusals += s.refusals
     out.okAnswers += s.okAnswers
+    answerS.push(...(s.answerS ?? []))
     for (const [host, h] of Object.entries(s.sources ?? {})) {
       out.sources ??= {}
       const cur = out.sources[host]
@@ -130,7 +143,15 @@ export function mergeLive(ids: string[], live: Map<string, LiveStats>): LiveStat
       }
     }
   }
+  if (out && answerS.length) out.medianAnswerS = median(answerS)
   return out
+}
+
+/** The middle one, or the mean of the two in the middle, to a tenth. */
+function median(of: number[]): number {
+  const s = [...of].sort((a, b) => a - b)
+  const half = s.length >> 1
+  return Math.round((s.length % 2 ? s[half]! : (s[half - 1]! + s[half]!) / 2) * 10) / 10
 }
 
 /** peerId → model from a turn's council snapshot (peers and secretary). */

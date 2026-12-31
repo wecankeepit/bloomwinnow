@@ -21,6 +21,7 @@ import { Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { defineSecret } from 'firebase-functions/params'
 import { logger } from 'firebase-functions/v2'
 import { PAYMENTS_PROFILE, SEALED_PROVIDERS, capRefusal, keyMissing, offered, ownSpendOf, paygFor, periodStarts, periodsOf, resolveScheme, twoKeys, unusableWords, type OwnSpend, type PaygEntry, type Profile } from './payg.js'
+import { paidSelfOn } from './paidself.js'
 import { SEAL_SECRET, openSealed, readProfile, sealedPath, type SealPublic, type SealedDoc } from './sealed.js'
 
 export const SEAL_PRIVATE_KEY = defineSecret(SEAL_SECRET)
@@ -99,8 +100,10 @@ async function paidKeyInner(deps: PaidKeyDeps, o: Parameters<typeof paidKeyForCa
   const any = paygFor(profile?.payg, o.provider)
   // `accountId`: when the profile offers this provider at all, only that entry pays, and nothing else stands in for it
   // (no other offered entry, no stored key). An account whose profile offers none goes on its stored key as before.
-  const entry = o.accountId && any ? profile?.payg?.find((e) => e.id === o.accountId && e.provider === o.provider && offered(e)) : any
-  if (o.accountId && any && !entry) return { ok: false, why: `this call pays only with one ${o.label} shared from onebrowser, and the profile does not offer it now${profile?.payg.find((e) => e.id === o.accountId)?.why === 'not_checked' ? ` (${unusableWords({ why: 'not_checked' })})` : ''}` }
+  // §15.30 the named entry is one account's own: a profile that does not list it at all pays with its first offered key.
+  const pinned = o.accountId !== undefined && (!paidSelfOn() || profile?.payg.some((e) => e.id === o.accountId) === true)
+  const entry = pinned && any ? profile?.payg?.find((e) => e.id === o.accountId && e.provider === o.provider && offered(e)) : any
+  if (pinned && any && !entry) return { ok: false, why: `this call pays only with one ${o.label} shared from onebrowser, and the profile does not offer it now${profile?.payg.find((e) => e.id === o.accountId)?.why === 'not_checked' ? ` (${unusableWords({ why: 'not_checked' })})` : ''}` }
   if (!entry) return o.stored ? { ok: true, key: o.stored, from: 'store' } : { ok: false, why: twoKeys(profile?.payg, o.provider, o.label) ?? keyMissing(o.provider, o.label) }
   if (o.purpose !== 'list') {
     const cap = capRefusal(entry, o.estimateUsd, await readOwnSpend(deps.db, o.uid, entry, deps.now ?? Date.now()))

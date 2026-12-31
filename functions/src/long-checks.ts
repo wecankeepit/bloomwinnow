@@ -4,7 +4,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler'
 import { CHECK, NODE_LOST, enqueue, requestIdOf } from './bridgeseats.js'
 import { NODE_NAME } from './bridgenodes.js'
 import { publishSeals } from './sealed.js'
-import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR } from './frontdoor.js'
+import { ASK_AUDIO, ASK_VIDEO, FRONT_DOOR, MAKE, SPEAK } from './frontdoor.js'
 import { keepDeps, keepPass } from './keepdelete.js'
 import { sealSecretOpt } from './paidkey.js'
 import { startHeldAsks } from './frontstore.js'
@@ -138,7 +138,29 @@ export const checkLongRuns = onSchedule({ schedule: 'every 5 minutes', timeZone:
     const video = await videoPass(db).catch((e) => (logger.warn('video asks pass failed', { error: (e as Error).message }), undefined))
     if (video?.stepped) logger.info('video asks', video)
   }
+  // §15.25 the same pass looks at the videos tools are making, and fetches the files that are done (only while MAKE is on; jobs already open are looked at while it is on).
+  if (FRONT_DOOR && MAKE) {
+    const made = await makePassOf(db).catch((e) => (logger.warn('make pass failed', { error: (e as Error).message }), undefined))
+    if (made && made.looked) logger.info('make pass', made)
+  }
+  // §15.26 the same pass ends speech whose start was lost and takes expired links back (only while SPEAK is on).
+  if (FRONT_DOOR && SPEAK) {
+    const spoke = await speakPassOf(db).catch((e) => (logger.warn('speech pass failed', { error: (e as Error).message }), undefined))
+    if (spoke && spoke.looked) logger.info('speech pass', spoke)
+  }
 })
+
+/** §15.25 the open makes' pass (makejob.ts is loaded only here, when the pass runs). */
+export async function makePassOf(db: Firestore) {
+  const { makeDeps, makePass } = await import('./makejob.js')
+  return makePass(makeDeps(db))
+}
+
+/** §15.26 the speech pass (speakjob.ts is loaded only here, when the pass runs). */
+export async function speakPassOf(db: Firestore) {
+  const { speakDeps, speakPass } = await import('./speakjob.js')
+  return speakPass(speakDeps(db))
+}
 
 /** §15.20 the open video asks' pass (videojob.ts is loaded only here, when the pass runs). */
 export async function videoPass(db: Firestore) {

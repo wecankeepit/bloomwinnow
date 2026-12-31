@@ -82,13 +82,13 @@ export const unseenOf = (files: Array<[number, Artifact]>, p: Perceive): string[
  * §13.9 after respond, from each arrived seat's grader sight (`unseen` empty: it sees every
  * counted file). A sighted grader arrived: blind graders step aside ('sighted'); none did:
  * everyone grades on the manifest lines and the turn is partial ('none'). With exactly one
- * sighted seat its answer has no judge: `sole`, ranked without grades, and a partial line.
+ * sighted seat it is the only judge, of its own answer too: `sole`, and a partial line.
  */
 export function sightAfterRespond(seats: Array<{ id: string; model: string; unseen: string[] }>): { rule: 'sighted' | 'none'; lines: string[]; sole?: string } {
   const unseen = [...new Set(seats.flatMap((s) => s.unseen))]
   const sighted = seats.filter((s) => !s.unseen.length)
   if (!sighted.length) return { rule: 'none', lines: unseen.length ? [`no judge could see ${unseen.join(', ')}`] : [] }
-  if (sighted.length === 1 && unseen.length) return { rule: 'sighted', lines: [`only ${sighted[0]!.model} could see ${unseen.join(', ')}; its answer was not judged`], sole: sighted[0]!.id }
+  if (sighted.length === 1 && unseen.length) return { rule: 'sighted', lines: [`only ${sighted[0]!.model} could see ${unseen.join(', ')}; it alone graded, its own answer included`], sole: sighted[0]!.id }
   return { rule: 'sighted', lines: [] }
 }
 
@@ -104,7 +104,7 @@ export function sightedWriters<W>(writers: W[], unseen: (w: W) => string[]): { w
   return { writers: sighted, ...(sighted[0] !== writers[0] ? { instead: writers[0] } : {}) }
 }
 
-/** §13.9 the one sighted seat, ranked without grades after every graded seat (not when it was graded). */
+/** §13.9 the one sighted seat, when its own answer got no grade (its reply left it out): ranked without grades after every graded seat. */
 export function withSole(ranked: Ranking[], sole: { peerId: string; model: string } | undefined): Ranking[] {
   if (!sole || ranked.some((r) => r.peerId === sole.peerId)) return ranked
   const rank = ranked.length ? Math.max(...ranked.map((r) => r.rank)) + 1 : 1

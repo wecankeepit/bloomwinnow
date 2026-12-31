@@ -28,6 +28,16 @@ service cloud.firestore {
     match /speakJobs/{id} {
       allow read, write: if false;
     }
+    // §15.30 each person's own monthly limits for paid use, the month's decisions at list price, and what paid video and audio calls hold while they run: Functions only.
+    match /paidLimits/{uid} {
+      allow read, write: if false;
+    }
+    match /decideMonths/{id} {
+      allow read, write: if false;
+    }
+    match /askMonths/{id} {
+      allow read, write: if false;
+    }
     match /makeMonths/{id} {
       allow read, write: if false;
     }

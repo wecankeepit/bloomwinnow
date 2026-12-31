@@ -120,9 +120,11 @@ RUN UV_PYTHON_INSTALL_DIR=/opt/uv-python uv venv --python 3.12 /opt/nanobot \
  && ln -s /opt/nanobot/bin/nanobot /usr/local/bin/nanobot
 
 WORKDIR /app
-COPY package.json proxy.mjs lib.mjs clip.mjs server.mjs providers.mjs freetiers.mjs workspace.mjs context.mjs ./
+COPY package.json proxy.mjs lib.mjs clip.mjs server.mjs providers.mjs freetiers.mjs workspace.mjs context.mjs versions.mjs ./
 COPY adapters ./adapters
 COPY openhands_run.py nanobot_run.py ./
+# Each CLI's version, asked once here so that a cold start does not (versions.mjs).
+RUN node versions.mjs versions.json
 ENV PORT=8080 RUNNER_RUN_ROOT=/tmp/runner
 EXPOSE 8080
 CMD ["node", "server.mjs"]

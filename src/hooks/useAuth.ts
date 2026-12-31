@@ -11,6 +11,9 @@ import {
 } from 'firebase/auth'
 import { auth } from '../firebase'
 
+/** Dev only: a recorded run signs nobody in, or every look at one would leave an anonymous account in the real project. */
+const RECORDED = import.meta.env.DEV && new URLSearchParams(location.search).has('fixture')
+
 /**
  * Every visitor is signed in anonymously on load. Adding a secret requires a Google
  * account; linking upgrades the anonymous account in place so history is kept.
@@ -20,6 +23,7 @@ export function useAuth() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    if (RECORDED) return setLoading(false)
     return onAuthStateChanged(auth, (u) => {
       setUser(u)
       setLoading(false)

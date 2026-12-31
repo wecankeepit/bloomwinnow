@@ -15,7 +15,6 @@ export function rank(matrix: GradingMatrix): EngineResult {
     const gradesReceived: Array<{ graderId: string; grade: Grade }> = [];
 
     for (const graderId of matrix.graders) {
-      if (graderId === candidateId) continue;
       const grade = matrix.grades[candidateId]?.[graderId];
       if (grade) {
         gradesReceived.push({ graderId, grade });

@@ -11,7 +11,7 @@ import { storageHost } from './askimages.js'
 import { paymentRecord, spendRow } from './paidkey.js'
 import { VIDEO_ASK_MAX_USD, VIDEO_FETCH_MS, VIDEO_MONTH_USD, VIDEO_OUTPUT_DEFAULT, VIDEO_PRICES_SOURCE, VIDEO_REDIRECTS_MAX, googleCount, googleCreate, googleDeleteFile, googleDeleteInteraction, googleGet, googleUpload, errorFields, safeText, videoMoney, type GoogleFile } from './video.js'
 import { VIDEO_HOLD_MS, VIDEO_HOLD_POLL_MS, VIDEO_KEEP_MS, VIDEO_LEASE_MS, VIDEO_POLL_MS, VIDEO_STEP_MS, VIDEO_WEB_POLL_MS, VIDEO_OPEN, resets, utcMonthStart, type StepResult, type VideoDeps, type VideoJob, type VideoWho } from './videojob.js'
-import { FileRefused, schemeOf, siteSub } from './videojob.js'
+import { FileRefused, holdBudget, releaseBudget, schemeOf, siteSub } from './videojob.js'
 import { bridgeAway, meter, replyShapeOf, webOutcome, type VideoWebDeps, type WebAnswer } from './videoweb.js'
 import {
   AUDIO_JOB_MAX_MS,
@@ -278,6 +278,7 @@ async function endAudio(d: VideoDeps, id: string, j: AudioJob, patch: Patch) {
   }
   const startedAt = j.startedAt ?? (await getOf(d, id))?.startedAt
   await patchOf(d, id, { ...patch, ask: hostOnly(j.ask), web: undefined, repair: undefined, finishedAt: now, ...(startedAt !== undefined ? { durationMs: Math.max(0, now - startedAt) } : {}), lease: undefined, pollAt: undefined })
+  await releaseBudget(d, j.uid, id, startedAt, patch.costUsd !== undefined)
 }
 
 /**
@@ -664,9 +665,16 @@ async function beginPaid(d: VideoDeps, id: string, j: AudioJob): Promise<'runnin
   }
   const payment = paymentRecord(paid)
   // 'creating' is written BEFORE the paid call; a job found in it later is never created again.
-  await patchOf(d, id, { status: 'creating', startedAt: d.now(), ...(payment ? { payment } : {}) })
+  const startedAt = d.now()
+  const over = await holdBudget(d, j.uid, id, budget, startedAt)
+  if (over) {
+    await refusedPaid(d, id, withM, key, 'month_cap', over, m.file)
+    return 'refused'
+  }
+  await patchOf(d, id, { status: 'creating', startedAt, ...(payment ? { payment } : {}) })
   const made = await googleCreate(paid.key, audioRequests(m.call), d.google)
   if (!made.ok) {
+    await releaseBudget(d, j.uid, id, startedAt, !made.transient || made.status === 429)
     await googleDeleteFile(paid.key, m.file.name, d.google).catch(() => false)
     await endAudio(d, id, withM, { status: 'failed', error: `Google refused the call: ${made.message}`, ...(made.refusal ? { refusal: made.refusal, costUsd: 0 } : {}), retryable: !made.refusal && !!made.transient, google: undefined })
     return 'failed'

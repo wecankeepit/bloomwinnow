@@ -59,7 +59,7 @@ export type VideoProcessing = (typeof VIDEO_PROCESSINGS)[number]
 
 export const VIDEO_ASK_MAX_USD = 15
 export const VIDEO_MONTH_USD = 30
-export const VIDEO_GOOGLE_ACCOUNT = 'google-77069c3b'
+export const VIDEO_GOOGLE_ACCOUNT = ''
 
 export const GOOGLE_API = 'https://generativelanguage.googleapis.com'
 export const API_REVISION = '2026-05-20'
